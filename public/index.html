@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PrintoForms</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#f04400">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="PrintoForms">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="app.css">
+
+</head>
+<body>
+<div id="root"></div>
+<div id="toast-container"></div>
+<!-- GLOBAL BLOCKING PROGRESS OVERLAY -->
+<div id="gp-overlay">
+  <div class="gp-bar-track"><div class="gp-bar-fill" id="gp-bar"></div></div>
+  <div class="gp-card">
+    <div class="gp-spinner" id="gp-spinner"></div>
+    <div class="gp-icon" id="gp-icon" style="display:none"></div>
+    <div class="gp-title" id="gp-title">Loading…</div>
+    <div class="gp-sub" id="gp-sub"></div>
+    <div class="gp-pct" id="gp-pct" style="display:none"></div>
+  </div>
+</div>
+
+<!-- ════════════════════════════════════════════════════
+     PASSPORT PHOTO CROP MODAL
+════════════════════════════════════════════════════ -->
+<div id="cropModal">
+  <div class="crop-modal-box">
+    <div class="crop-modal-header">
+      <div>
+        <div class="crop-modal-title" id="cropModalTitle">Crop Photo</div>
+        <div class="crop-modal-sub">Drag box to reposition · Drag corners to resize</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px">
+        <button class="btn-a btn-ghost-a btn-sm-a" id="cancelCropBtn" style="width:30px;height:30px;padding:0;display:flex;align-items:center;justify-content:center">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+    </div>
+    <div id="cropContainer">
+      <img id="cropImage" alt="Photo to crop" draggable="false">
+      <div id="cropBox">
+        <div class="crop-handle" data-h="nw"></div>
+        <div class="crop-handle" data-h="n"></div>
+        <div class="crop-handle" data-h="ne"></div>
+        <div class="crop-handle" data-h="e"></div>
+        <div class="crop-handle" data-h="se"></div>
+        <div class="crop-handle" data-h="s"></div>
+        <div class="crop-handle" data-h="sw"></div>
+        <div class="crop-handle" data-h="w"></div>
+      </div>
+      <!-- Pinch / zoom guide overlay -->
+      <div id="cropPinchGuide" style="
+        position:absolute;
+        inset:0;
+        pointer-events:none;
+        display:flex;
+        align-items:center;
+        justify-content:center;
+        z-index:5;
+      ">
+        <div style="
+          text-align:center;
+          color:white;
+          font-family:system-ui, sans-serif;
+          background: rgba(0,0,0,0.75);
+          backdrop-filter: blur(8px);
+          border-radius: 12px;
+          padding: 16px;
+        ">
+          <svg width="220" height="180" viewBox="0 0 220 180" xmlns="http://www.w3.org/2000/svg">
+            <!-- FRAME -->
+            <rect x="60" y="20" width="100" height="120" rx="10"
+              fill="rgba(255,255,255,0.08)"
+              stroke="rgba(255,255,255,0.3)" />
+            <!-- CLIP AREA -->
+            <clipPath id="photoClip">
+              <rect x="60" y="20" width="100" height="120" rx="10"/>
+            </clipPath>
+            <!-- PASSPORT PHOTO -->
+            <g clip-path="url(#photoClip)">
+              <g>
+                <!-- Background -->
+                <rect x="60" y="20" width="100" height="120" fill="#dfefff"/>
+                <!-- FACE -->
+                <circle cx="110" cy="65" r="22" fill="#f2c9a0"/>
+                <!-- BODY -->
+                <rect x="85" y="85" width="50" height="45" rx="10" fill="#4a90e2"/>
+                <!-- ZOOM ANIMATION -->
+                <animateTransform attributeName="transform" type="scale"
+                  values="1;1.35;1"
+                  dur="2s"
+                  repeatCount="indefinite"
+                  additive="sum"
+                  origin="110 80"/>
+              </g>
+            </g>
+            <!-- LEFT FINGER -->
+            <g>
+              <circle r="10" fill="white" stroke="#f04400" stroke-width="2"/>
+              <animateTransform attributeName="transform" type="translate"
+                values="85,155;70,140;85,155"
+                dur="2s" repeatCount="indefinite"/>
+            </g>
+            <!-- RIGHT FINGER -->
+            <g>
+              <circle r="10" fill="white" stroke="#f04400" stroke-width="2"/>
+              <animateTransform attributeName="transform" type="translate"
+                values="135,155;150,140;135,155"
+                dur="2s" repeatCount="indefinite"/>
+            </g>
+            <!-- MAIN TEXT -->
+            <text x="110" y="160" text-anchor="middle"
+              font-size="13" font-weight="600" fill="white">
+              Pinch to Zoom
+            </text>
+            <!-- SUB TEXT -->
+            <text x="110" y="173" text-anchor="middle"
+              font-size="10" fill="rgba(255,255,255,0.7)">
+              Use two fingers or scroll
+            </text>
+          </svg>
+        </div>
+      </div>
+    </div>   <!-- close #cropContainer here -->
+
+    <div class="crop-footer">
+      <span class="crop-badge" id="cropBadgeLabel">Passport size · 3.5 × 4.5 cm</span>
+      <div class="crop-actions">
+        <button class="btn-a btn-ghost-a btn-sm-a" id="cancelCropBtn2" style="display:inline-flex;align-items:center;gap:4px">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>Cancel
+        </button>
+        <button class="btn-a btn-primary-a btn-sm-a" id="applyCropBtn" style="display:inline-flex;align-items:center;gap:5px">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>Crop image
+        </button>
+      </div>
+    </div>
+    <!-- Zoom controls -->
+    <div style="display:flex;align-items:center;gap:10px;margin:10px 0 4px;padding:0 2px">
+      <span style="font-size:.72em;color:#5a6177;flex-shrink:0;font-family:'JetBrains Mono',monospace">Zoom</span>
+      <input type="range" id="cropZoomSlider" min="100" max="400" value="100" step="5"
+        style="flex:1;height:4px;accent-color:#f04400;cursor:pointer">
+      <span id="cropZoomLabel" style="font-size:.72em;color:#f04400;width:36px;text-align:right;font-family:'JetBrains Mono',monospace;font-weight:600">100%</span>
+    </div>
+    <div style="font-size:.68em;color:#3d4560;text-align:center;margin-bottom:4px;font-family:'JetBrains Mono',monospace">
+      Drag background to pan · Scroll or pinch to zoom · Drag box to reposition
+    </div>
+    <div id="cropGuideWrap" style="display:none;margin:10px 0 4px;background:rgba(255,255,255,.04);border-radius:10px;padding:10px;text-align:center">
+      <div style="font-size:.7em;color:#5a6177;margin-bottom:6px;font-family:'JetBrains Mono',monospace;letter-spacing:.3px">F CROP GUIDE — Position face within the red box</div>
+      <img src="data:image/jpeg;base64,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" alt="Crop guide" style="max-width:100%;max-height:180px;border-radius:7px;object-fit:contain;opacity:.88">
+    </div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

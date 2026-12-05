@@ -1,0 +1,14 @@
+# API Worker for PrintoForms Pro  (deploy:  npx wrangler deploy)
+# The frontend (public/) is deployed separately by Cloudflare Pages.
+name = "printoforms-api"
+main = "src/worker.js"
+compatibility_date = "2025-06-01"
+
+# Keep variables/secrets you already set in the Cloudflare dashboard
+# (ADMIN_PASSWORD, GAS_UPLOAD_URL ...) when deploying from Git.
+keep_vars = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "printoforms-pro"
+database_id = "0bc0b165-20d7-4bc3-b299-1f607d908055"   # verify: Cloudflare -> D1 -> printoforms-pro -> Database ID

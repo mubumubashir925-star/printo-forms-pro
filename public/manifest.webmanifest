@@ -1,0 +1,20 @@
+{
+  "name": "Printo Forms",
+  "short_name": "Printo Forms",
+  "description": "Form builder & data collection by Printo Cards & Technologies",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#080a0f",
+  "theme_color": "#f04400",
+  "categories": ["productivity", "utilities"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ],
+  "shortcuts": [
+    { "name": "Dashboard", "url": "/#/admin", "description": "Open admin dashboard" }
+  ]
+}

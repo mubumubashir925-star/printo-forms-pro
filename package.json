@@ -1,0 +1,12 @@
+{
+  "name": "printo-forms-pro",
+  "private": true,
+  "description": "PrintoForms Pro - form builder & data collection (Cloudflare Pages + Worker + D1)",
+  "scripts": {
+    "dev:api": "wrangler dev",
+    "dev:web": "wrangler pages dev public",
+    "deploy:api": "wrangler deploy",
+    "db:schema": "wrangler d1 execute printoforms-pro --remote --file=schema.sql"
+  },
+  "devDependencies": { "wrangler": "^4" }
+}
