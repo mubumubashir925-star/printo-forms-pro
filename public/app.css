@@ -2090,3 +2090,18 @@ input[type=color]{width:100%;height:100%;border:none;cursor:pointer;background:n
 @media (max-width:640px){
   .admin-wrap[data-theme] .form-card-actions{flex-wrap:wrap}
 }
+
+/* ── Admin Edit Entry: photo preview ── */
+.ef-photo-row{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:10px}
+.ef-photo-box{position:relative;width:96px;height:124px;border-radius:12px;overflow:hidden;border:1px solid rgba(128,128,128,.3);background:rgba(128,128,128,.1);display:flex;align-items:center;justify-content:center;transition:opacity .2s}
+.ef-photo-box img{width:100%;height:100%;object-fit:cover;display:block}
+.ef-photo-box a{display:block;width:100%;height:100%}
+.ef-photo-empty{display:none;font-size:.72em;text-align:center;padding:8px;opacity:.6}
+.ef-photo-fail img,.ef-photo-fail a{display:none}
+.ef-photo-fail .ef-photo-empty{display:flex}
+.ef-photo-cap{position:absolute;left:0;right:0;bottom:0;padding:3px 6px;font-size:.66em;font-weight:700;text-align:center;background:rgba(0,0,0,.62);color:#fff}
+.ef-photo-cap:empty{display:none}
+.ef-photo-old{opacity:.45}
+.ef-photo-newbox{border-color:var(--acc);box-shadow:0 0 0 2px var(--acc-dim)}
+.ef-cap-new{background:var(--acc)}
+.ef-upload-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}

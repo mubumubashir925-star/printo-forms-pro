@@ -1619,6 +1619,7 @@ function renderResponsesView(slug, formDef) {
     </div>
     <div class="sort-pill-row">
       ${['newest','oldest','name'].map(s => `<div class="sort-pill ${S.currentSort===s?'active':''}" data-s="${s}" onclick="S.currentSort='${s}';renderResponseCards('${slug}');document.querySelectorAll('.sort-pill').forEach(p=>p.classList.toggle('active',p.dataset.s==='${s}'))">${s==='newest'?'Newest':s==='oldest'?'Oldest':'A–Z'}</div>`).join('')}
+      <div class="af-toggle" id="pec-expand-all" onclick="pecToggleAll()">Expand all</div>
       <div class="af-toggle" id="af-toggle" onclick="adminToggleFilters('${slug}')"></div>
       ${adminDupPillHtml(dups.count, slug)}
     </div>
@@ -1961,17 +1962,17 @@ function renderResponseCards(slug) {
         Load 50 More (${S.submissions.length} of ${S.subTotal})
       </button>
     </div>` : ''}`;
+  pecUpdateAllBtn();
 }
 
 function toggleAdminPec(row) {
   const card = document.getElementById('apec-' + row);
   if (!card) return;
   const isOpen = card.classList.contains('expanded');
-  document.querySelectorAll('.admin-pec.expanded').forEach(c => c.classList.remove('expanded'));
-  if (!isOpen) {
-    card.classList.add('expanded');
-    setTimeout(() => card.scrollIntoView({ behavior:'smooth', block:'nearest' }), 50);
-  }
+  // Cards open/close independently so several can stay open side by side for comparison
+  card.classList.toggle('expanded', !isOpen);
+  if (!isOpen) setTimeout(() => card.scrollIntoView({ behavior:'smooth', block:'nearest' }), 50);
+  pecUpdateAllBtn();
 }
 
 async function loadMoreResponses(slug) {
@@ -2093,13 +2094,23 @@ function openEditRecord(slug, row, answers) {
         ${fields.map((f, i) => {
           if (f.type && f.type.includes('FILE_UPLOAD')) {
             const url = answers[i] || '';
+            const mm  = url.match(/\/d\/([a-zA-Z0-9_-]+)/) || url.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+            const thumb = mm ? `https://drive.google.com/thumbnail?id=${mm[1]}&sz=w300-h400` : url;
+            const cropHint = f.cropEnabled ? `Will be cropped to ${f.cropWidthMm||35}×${f.cropHeightMm||45} mm` : 'JPG, PNG or WEBP';
             return `<div class="edit-form-field">
               <label class="edit-label">${f.title}</label>
-              <div style="font-family:'JetBrains Mono',monospace;font-size:.75em;color:#5a6177;word-break:break-all">${url || '—'}</div>
-              ${url ? `<a href="${url}" target="_blank" style="font-size:.8em;color:var(--acc);text-decoration:none"><span style="display:inline-flex;align-items:center;gap:3px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;flex-shrink:0" ><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg> View file</span></a>` : ''}
-              <div style="margin-top:8px">
-                <input type="file" id="ef-file-${i}" accept="image/*" style="font-size:.78em;color:#8891a8">
-                <div class="a-hint">Upload new file to replace, or leave empty to keep current.</div>
+              <div class="ef-photo-row">
+                <div class="ef-photo-box ${url ? '' : 'ef-photo-fail'}" id="ef-cur-${i}">
+                  ${url ? `<a href="${url}" target="_blank" rel="noopener" title="Open full size"><img src="${thumb}" alt="Current photo" onerror="this.parentNode.parentNode.classList.add('ef-photo-fail')"></a>` : ''}
+                  <div class="ef-photo-empty">${url ? 'Preview not available' : 'No photo yet'}</div>
+                  <span class="ef-photo-cap">${url ? 'Current' : ''}</span>
+                </div>
+                <div class="ef-photo-box ef-photo-newbox" id="ef-prev-${i}" style="display:none"></div>
+              </div>
+              <div class="ef-upload-row">
+                <label class="btn-a btn-ghost-a btn-sm-a" for="ef-file-${i}" style="cursor:pointer">${url ? 'Replace photo' : 'Choose photo'}</label>
+                <input type="file" id="ef-file-${i}" accept="image/*" style="display:none">
+                <span class="a-hint" id="ef-hint-${i}" style="margin:0">${cropHint}${url ? ' · leave unchanged to keep current' : ''}</span>
               </div>
             </div>`;
           }
@@ -2166,6 +2177,36 @@ function openEditRecord(slug, row, answers) {
     </div>`;
   document.body.appendChild(bd);
   bd.onclick = e => { if (e.target === bd) bd.remove(); };
+
+  // Photo fields: optional crop (same as the public form) + live preview of the new photo
+  window._efFiles = {};
+  fields.forEach((f, i) => {
+    if (!(f.type && f.type.includes('FILE_UPLOAD'))) return;
+    const input = document.getElementById('ef-file-' + i);
+    if (!input) return;
+    input.addEventListener('change', () => {
+      const file = input.files[0];
+      input.value = '';
+      if (!file) return;
+      if (!file.type.startsWith('image/')) { toast('Please select an image file', 'error'); return; }
+      const done = fobj => { window._efFiles[i] = fobj; showEfPreview(i, fobj); };
+      if (f.cropEnabled) openCropModal(file, 'ef-' + i, done, +f.cropWidthMm || 35, +f.cropHeightMm || 45, !!f.cropFree);
+      else done(file);
+    });
+  });
+}
+
+function showEfPreview(i, file) {
+  const box = document.getElementById('ef-prev-' + i);
+  if (!box) return;
+  const reader = new FileReader();
+  reader.onload = ev => {
+    box.style.display = '';
+    box.innerHTML = `<img src="${ev.target.result}" alt="New photo"><span class="ef-photo-cap ef-cap-new">New · ${Math.round(file.size / 1024)} KB</span>`;
+  };
+  reader.readAsDataURL(file);
+  const cur = document.getElementById('ef-cur-' + i); if (cur) cur.classList.add('ef-photo-old');
+  const hint = document.getElementById('ef-hint-' + i); if (hint) hint.textContent = 'New photo ready — it replaces the current one when you press Save';
 }
 
 // Admin edit modal — custom dropdown helpers
@@ -2240,11 +2281,11 @@ const values    = {};   // keyed object for v3 backend
     const fid = f.id || String(i);
     let val;
     if (f.type && f.type.includes('FILE_UPLOAD')) {
-      const fileInput = document.getElementById('ef-file-' + i);
-      if (fileInput && fileInput.files.length) {
+      const newFile = window._efFiles && window._efFiles[i];
+      if (newFile) {
         updateProgress(20, 'Uploading file…');
         try {
-          const url = await uploadFileFrontend(fileInput.files[0], slug, '', (pct, sub) => updateProgress(pct, sub));
+          const url = await uploadFileFrontend(newFile, slug, '', (pct, sub) => updateProgress(pct, sub));
           val = url;
           updateProgress(90, 'File uploaded OK');
         } catch (e) {
@@ -3983,22 +4024,38 @@ function togglePecExpand(row) {
   const card = document.getElementById('pec-' + row);
   if (!card) return;
   const isOpen = card.classList.contains('expanded');
-  document.querySelectorAll('.pec-id-card.expanded').forEach(c => c.classList.remove('expanded'));
-  if (!isOpen) {
-    card.classList.add('expanded');
-    setTimeout(() => card.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50);
-  }
+  // Cards open/close independently so several can stay open side by side for comparison
+  card.classList.toggle('expanded', !isOpen);
+  if (!isOpen) setTimeout(() => card.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50);
+  pecUpdateAllBtn();
+}
+
+// Expand / collapse every card currently on screen
+function pecToggleAll() {
+  const cards = [...document.querySelectorAll('#resp-cards .pec-id-card')];
+  if (!cards.length) return;
+  const allOpen = cards.every(c => c.classList.contains('expanded'));
+  cards.forEach(c => c.classList.toggle('expanded', !allOpen));
+  pecUpdateAllBtn();
+}
+function pecUpdateAllBtn() {
+  const btn = document.getElementById('pec-expand-all');
+  if (!btn) return;
+  const cards = [...document.querySelectorAll('#resp-cards .pec-id-card')];
+  const allOpen = cards.length > 0 && cards.every(c => c.classList.contains('expanded'));
+  btn.style.display = cards.length ? '' : 'none';
+  btn.textContent = allOpen ? 'Collapse all' : 'Expand all';
+  btn.classList.toggle('active', allOpen);
 }
 
 function togglePecExpandDup(gi, row) {
   const card = document.getElementById('pec-dup-' + gi + '-' + row);
   if (!card) return;
   const isOpen = card.classList.contains('expanded');
-  document.querySelectorAll('.pec-id-card.expanded').forEach(c => c.classList.remove('expanded'));
-  if (!isOpen) {
-    card.classList.add('expanded');
-    setTimeout(() => card.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50);
-  }
+  // Cards open/close independently so several can stay open side by side for comparison
+  card.classList.toggle('expanded', !isOpen);
+  if (!isOpen) setTimeout(() => card.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50);
+  pecUpdateAllBtn();
 }
 
 function normDatePub(v) {
