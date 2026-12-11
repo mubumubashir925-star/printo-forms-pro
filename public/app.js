@@ -201,7 +201,7 @@ function dismissToast(el) {
   setTimeout(() => el.remove(), 260);
 }
 
-function confirm(title, msg, onYes, danger = true) {
+function confirm(title, msg, onYes, danger = true, yesLabel, noLabel) {
   const bd = document.createElement('div');
   bd.className = 'modal-backdrop';
   bd.innerHTML = `
@@ -210,8 +210,8 @@ function confirm(title, msg, onYes, danger = true) {
       <div style="font-weight:700;font-size:1em;color:#fff;margin-bottom:8px">${title}</div>
       <div style="font-size:.84em;color:#5a6177;margin-bottom:22px;line-height:1.6">${msg}</div>
       <div class="modal-actions" style="justify-content:center">
-        <button class="btn-a ${danger ? 'btn-danger-a' : 'btn-primary-a'}" id="cd-yes">${danger ? 'Delete' : 'Confirm'}</button>
-        <button class="btn-a btn-ghost-a" id="cd-no">Cancel</button>
+        <button class="btn-a ${danger ? 'btn-danger-a' : 'btn-primary-a'}" id="cd-yes">${yesLabel || (danger ? 'Delete' : 'Confirm')}</button>
+        <button class="btn-a btn-ghost-a" id="cd-no">${noLabel || 'Cancel'}</button>
       </div>
     </div>`;
   document.body.appendChild(bd);
@@ -610,7 +610,7 @@ function renderFormCards(forms) {
         <div class="form-card-actions" onclick="event.stopPropagation()">
           <div class="fc-icons">
             <button class="fc-icon" title="Edit form" onclick="go('#/edit/${f.slug}')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></button>
-            <button class="fc-icon" title="Duplicate form" onclick="go('#/clone/${f.slug}')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+            <button class="fc-icon" title="Duplicate form (create a copy of this form)" onclick="confirmDuplicateForm('${f.slug}')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg></button>
             <button class="fc-icon" title="Copy public link" onclick="copyLink('${f.slug}')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></button>
             <button class="fc-icon" title="${f.locked ? 'Unlock form' : 'Lock form'}" onclick="toggleFormLock('${f.slug}',${f.locked})"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/>${f.locked ? '<path d="M7 11V7a5 5 0 0 1 9.9-1"/>' : '<path d="M7 11V7a5 5 0 0 1 10 0v4"/>'}</svg></button>
             <button class="fc-icon fc-danger" title="Delete form" onclick="deleteFormConfirm('${f.slug}','${f.title}')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>
@@ -647,6 +647,20 @@ async function toggleFormLock(slug, currentLocked) {
     if (res.success) { toast(currentLocked ? 'Form unlocked' : 'Form locked', 'success'); renderDashboard(); }
     else toast(res.error, 'error');
   } catch (e) { hideProgress(); toast('Error: ' + e.message, 'error'); }
+}
+
+// Duplicate button: ask first, so it can't be hit by mistake
+function confirmDuplicateForm(slug) {
+  const f = (S.forms || []).find(x => x.slug === slug) || {};
+  const title = afEsc(f.title || slug);
+  const n = f.def && f.def.fields ? f.def.fields.length : null;
+  confirm(
+    `Duplicate &ldquo;${title}&rdquo;?`,
+    `A new form will be created with ${n !== null ? '<b>' + n + ' fields</b> and ' : 'the same fields and '}the same settings. ` +
+    `<b>Entries are not copied.</b><br>Next you'll give the copy a new title and URL slug before it is created.`,
+    () => go('#/clone/' + slug),
+    false, 'Yes, duplicate', 'Cancel'
+  );
 }
 
 function deleteFormConfirm(slug, title) {
