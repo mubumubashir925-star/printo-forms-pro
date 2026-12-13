@@ -663,6 +663,78 @@ function confirmDuplicateForm(slug) {
   );
 }
 
+// ════════════════════════════════════════════════════════
+// CLEAR ALL DATA of a form (form itself stays) — two-step confirmation
+// Step 1: warning + optional CSV backup.  Step 2: type CLEAR.
+// ════════════════════════════════════════════════════════
+function clearFormDataFlow(slug) {
+  const total = (typeof S.subTotal === 'number') ? S.subTotal : S.submissions.length;
+  const title = afEsc((S.currentForm && S.currentForm.title) || slug);
+  if (!total) { toast('This form has no entries to clear', 'info'); return; }
+
+  const bd = document.createElement('div');
+  bd.className = 'modal-backdrop';
+  bd.innerHTML = `
+    <div class="modal-box" style="max-width:440px;text-align:center">
+      <div style="font-size:2em;margin-bottom:10px">[!]</div>
+      <div style="font-weight:700;font-size:1.02em;color:#fff;margin-bottom:8px">Clear all data of &ldquo;${title}&rdquo;?</div>
+      <div style="font-size:.84em;color:#8b93a9;margin-bottom:16px;line-height:1.65">
+        This permanently deletes <b style="color:#ef4444">all ${total.toLocaleString()} entries</b> submitted to this form.<br>
+        The form, its fields, settings, link and passwords <b>stay</b>, so you can collect fresh data again.
+        Photos already saved in Google Drive are not deleted.
+      </div>
+      <button class="btn-a btn-ghost-a btn-sm-a" id="cl-csv" style="margin-bottom:16px">&#8595; Download CSV backup first</button>
+      <div class="modal-actions" style="justify-content:center">
+        <button class="btn-a btn-danger-a" id="cl-next">Continue</button>
+        <button class="btn-a btn-ghost-a" id="cl-cancel">Cancel</button>
+      </div>
+    </div>`;
+  document.body.appendChild(bd);
+  bd.querySelector('#cl-csv').onclick = () => exportCSV(slug);
+  bd.querySelector('#cl-cancel').onclick = () => bd.remove();
+  bd.onclick = e => { if (e.target === bd) bd.remove(); };
+  bd.querySelector('#cl-next').onclick = () => { bd.remove(); clearFormDataFinal(slug, total, title); };
+}
+
+function clearFormDataFinal(slug, total, title) {
+  const bd = document.createElement('div');
+  bd.className = 'modal-backdrop';
+  bd.innerHTML = `
+    <div class="modal-box" style="max-width:420px;text-align:center">
+      <div style="font-weight:700;font-size:1.02em;color:#fff;margin-bottom:8px">Final confirmation</div>
+      <div style="font-size:.84em;color:#8b93a9;margin-bottom:14px;line-height:1.65">
+        You are about to delete <b style="color:#ef4444">${total.toLocaleString()} entries</b> from &ldquo;${title}&rdquo;.
+        <b>This cannot be undone.</b><br>Type <b style="color:#fff">CLEAR</b> to confirm.
+      </div>
+      <input class="a-input" id="cl-type" placeholder="Type CLEAR" autocomplete="off" style="text-align:center;margin-bottom:16px;letter-spacing:2px">
+      <div class="modal-actions" style="justify-content:center">
+        <button class="btn-a btn-danger-a" id="cl-go" disabled style="opacity:.5">Delete all ${total.toLocaleString()} entries</button>
+        <button class="btn-a btn-ghost-a" id="cl-cancel2">Cancel</button>
+      </div>
+    </div>`;
+  document.body.appendChild(bd);
+  const input = bd.querySelector('#cl-type'), go = bd.querySelector('#cl-go');
+  input.focus();
+  input.oninput = () => { const ok = input.value.trim() === 'CLEAR'; go.disabled = !ok; go.style.opacity = ok ? '1' : '.5'; };
+  bd.querySelector('#cl-cancel2').onclick = () => bd.remove();
+  bd.onclick = e => { if (e.target === bd) bd.remove(); };
+  go.onclick = async () => {
+    if (input.value.trim() !== 'CLEAR') return;
+    bd.remove();
+    showProgress('Clearing data…', 'Deleting entries');
+    updateProgress(40, 'Deleting…');
+    try {
+      const res = await api({ action: 'clearSubmissions', slug, password: S.password });
+      hideProgress();
+      if (res.success) {
+        toast((res.deleted || 0).toLocaleString() + ' entries deleted — form is ready for new data', 'success');
+        _afAll = null;
+        renderResponses(slug);
+      } else toast(res.error || 'Could not clear data', 'error');
+    } catch (e) { hideProgress(); toast('Error: ' + e.message, 'error'); }
+  };
+}
+
 function deleteFormConfirm(slug, title) {
   confirm(`Delete "${title}"?`, 'This removes the form definition. Submitted data is kept safe in the sheet.', async () => {
     showProgress('Deleting form…', 'Please wait');
@@ -1612,6 +1684,7 @@ function renderResponsesView(slug, formDef) {
               ? '<span style="display:inline-flex;align-items:center;gap:4px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg> Unlock</span>'
               : '<span style="display:inline-flex;align-items:center;gap:4px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg> Lock</span>'}
           </button>
+        <button class="btn-a btn-danger-a btn-sm-a" onclick="clearFormDataFlow('${slug}')" title="Delete all entries of this form (keeps the form for reuse)"><span style="display:inline-flex;align-items:center;gap:4px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg> Clear data</span></button>
       </div>
     </div>
 
