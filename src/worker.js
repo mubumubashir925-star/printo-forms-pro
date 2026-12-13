@@ -55,6 +55,7 @@ export default {
         case 'createForm':           result = await createForm(env, req); break;
         case 'updateForm':           result = await updateForm(env, req); break;
         case 'deleteForm':           result = await deleteForm(env, req.slug, req.password); break;
+        case 'clearSubmissions':     result = await clearSubmissions(env, req.slug, req.password); break;
         case 'toggleLock':           result = await toggleLock(env, req.slug, req.locked, req.password); break;
         case 'getFormStats':         result = await getFormStats(env, req.slug); break;
         case 'getSubmissions':       result = await getSubmissions(env, req.slug, req.deviceId, req.offset, req.limit); break;
@@ -231,6 +232,18 @@ async function recomputeDupKeysForSlug(env, slug, fields) {
   for (let i = 0; i < stmts.length; i += CHUNK) {
     await env.DB.batch(stmts.slice(i, i + CHUNK));
   }
+}
+
+// Deletes every entry of ONE form but keeps the form itself (fields, settings, link, passwords),
+// so the same form can be reused for the next year / batch. Admin password required.
+// (Photos already stored in Google Drive are not touched.)
+async function clearSubmissions(env, slug, password) {
+  if (password !== env.ADMIN_PASSWORD) return { success: false, error: 'Invalid password' };
+  const form = await env.DB.prepare('SELECT slug FROM forms WHERE slug = ?').bind(slug).first();
+  if (!form) return { success: false, error: 'Form not found' };
+  const del = await env.DB.prepare('DELETE FROM submissions WHERE slug = ?').bind(slug).run();
+  await env.DB.prepare('UPDATE forms SET submission_count = 0 WHERE slug = ?').bind(slug).run();
+  return { success: true, deleted: (del.meta && del.meta.changes) || 0 };
 }
 
 async function deleteForm(env, slug, password) {
