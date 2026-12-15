@@ -847,8 +847,8 @@ async function renderFormBuilder(slug, cloneFrom) {
           <label class="a-label">Form Title *</label>
           <input class="a-input" id="b-title" value="${title}" placeholder="e.g. Printo Cards — Staff ID" oninput="if(!this.dataset.slugEdited)document.getElementById('b-slug').value=slugify(this.value)">
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
-          <div class="a-input-wrap" ${existing ? '' : ''}>
+        <div>
+          <div class="a-input-wrap">
             <label class="a-label">URL Slug * ${existing ? '<span style="color:#fbbf24;font-size:.85em">(cannot change)</span>' : ''}</label>
             <input class="a-input" id="b-slug" value="${slugVal}" placeholder="e.g. printo-cards" ${existing ? 'readonly style="opacity:.5"' : ''} oninput="this.dataset.slugEdited='1';this.value=slugify(this.value)">
             ${!existing ? '<div class="a-hint">lowercase, hyphens only — becomes the public link</div>' : ''}
@@ -910,16 +910,20 @@ async function renderFormBuilder(slug, cloneFrom) {
       <div class="builder-section">
         <div class="builder-section-title">Form Fields</div>
         <div id="fields-list" class="fields-list-wrap"></div>
-        <button class="add-field-btn" onclick="addField()">
-          <span>+</span> Add Field
-        </button>
-        <button class="add-field-btn" onclick="togglePresetPicker()" id="preset-picker-btn" style="background:rgba(99,102,241,.08);border-color:rgba(99,102,241,.25);color:#818cf8;margin-left:8px">
-          <span>⚡</span> Add from Preset
-        </button>
-        <div id="preset-picker-panel" style="display:none;margin-top:12px;padding:14px;background:#161b22;border:1px solid #30363d;border-radius:12px">
-          <div style="font-size:.78em;color:#8b949e;margin-bottom:10px;font-weight:600;display:flex;justify-content:space-between;align-items:center">
-            <span>YOUR SAVED PRESETS</span>
-            <a onclick="go('#/presets')" style="color:#f04400;cursor:pointer;font-size:.95em">Manage →</a>
+        <div class="fb-addbar">
+          <button type="button" class="fb-add fb-add-main" onclick="addField()">
+            <span class="fb-add-ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></span>
+            <span><b>Add field</b><small>Start with a blank field</small></span>
+          </button>
+          <button type="button" class="fb-add fb-add-preset" id="preset-picker-btn" onclick="togglePresetPicker()">
+            <span class="fb-add-ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></span>
+            <span><b>Add from preset</b><small>Reuse a saved field</small></span>
+          </button>
+        </div>
+        <div id="preset-picker-panel" class="fb-preset-panel" style="display:none">
+          <div class="fb-preset-head">
+            <span>Your saved presets</span>
+            <a onclick="go('#/presets')">Manage &rarr;</a>
           </div>
           <div id="preset-picker-list"></div>
         </div>
@@ -1248,6 +1252,9 @@ function deletePreset(idx) {
   savePresets(list);
   renderPresets();
 }
+// One colour per card (by position) so each field is easy to tell apart
+const FIELD_COLORS = [['#3b82f6','59,130,246'],['#8b5cf6','139,92,246'],['#10b981','16,185,129'],['#f43f5e','244,63,94'],
+                      ['#f59e0b','245,158,11'],['#06b6d4','6,182,212'],['#ec4899','236,72,153'],['#84cc16','132,204,22']];
 const FIELD_TYPES = [
   { val: 'text',      label: 'Short Text' },
   { val: 'number',    label: 'Number' },
@@ -1272,13 +1279,13 @@ function togglePresetPicker() {
   const list    = document.getElementById('preset-picker-list');
   if (list) {
     if (presets.length === 0) {
-      list.innerHTML = `<div style="font-size:.83em;color:#8b949e;padding:8px 0">No presets saved yet. <a onclick="go('#/presets')" style="color:#f04400;cursor:pointer">Create one →</a></div>`;
+      list.innerHTML = `<div class="fb-preset-empty">No presets saved yet. <a onclick="go('#/presets')">Create one &rarr;</a></div>`;
     } else {
-      list.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:8px">` +
+      list.innerHTML = `<div class="fb-preset-chips">` +
         presets.map((p, i) => `
-          <button onclick="addFieldFromPreset(${i})" style="display:inline-flex;align-items:center;gap:8px;padding:7px 12px;border-radius:8px;border:1px solid #30363d;background:#21262d;color:#c9d1d9;font-size:.8em;cursor:pointer;font-family:inherit">
+          <button type="button" class="fb-preset-chip" onclick="addFieldFromPreset(${i})">
             ${renderPresetAvatar(p)}
-            <span>${p.title}</span>
+            <span>${afEsc(p.title)}</span>
           </button>`).join('') + `</div>`;
     }
   }
@@ -1320,8 +1327,8 @@ function addField() {
 function removeField(i) {
   if (S.structSafeMode) {
     confirm(
-      'Delete field — sheet impact',
-      `Deleting "${S.editFields[i].title || 'this field'}" will shift all subsequent columns in the spreadsheet. Existing responses will show wrong data under those fields. Are you sure?`,
+      'Delete field?',
+      `Delete "${S.editFields[i].title || 'this field'}"? It disappears from the form, the public page and future CSV exports. Answers already collected stay in the database but are no longer shown.`,
       () => { S.editFields.splice(i, 1); renderFieldsList(); },
       true
     );
@@ -1331,26 +1338,91 @@ function removeField(i) {
   renderFieldsList();
 }
 
-function moveField(i, dir) {
-  if (S.structSafeMode) {
-    const targetName = S.editFields[i + dir]?.title || 'adjacent field';
-    confirm(
-      'Move field — sheet impact',
-      `Moving "${S.editFields[i].title || 'this field'}" will swap column positions in the spreadsheet. Existing responses may appear under wrong field headings. Continue?`,
-      () => {
-        const j = i + dir;
-        if (j < 0 || j >= S.editFields.length) return;
-        [S.editFields[i], S.editFields[j]] = [S.editFields[j], S.editFields[i]];
-        renderFieldsList();
-      },
-      true
-    );
-    return;
+// ── Reorder by dragging (mouse + touch). Answers are stored by field id, so reordering never
+//    breaks existing data — no confirmation needed. ──
+let _fiDrag = null;
+function fiScrollParent(el) {
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+    const oy = getComputedStyle(p).overflowY;
+    if ((oy === 'auto' || oy === 'scroll') && p.scrollHeight > p.clientHeight) return p;
   }
-  const j = i + dir;
+  return window;
+}
+function fiDragStart(ev, i) {
+  if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+  ev.preventDefault();
+  if (_fiDrag) return;
+  const list = document.getElementById('fields-list');
+  const card = list && list.children[i];
+  if (!card || !card.classList.contains('field-item')) return;
+  list.classList.add('fi-sorting');                 // collapse every card so all rows have the same height
+  const rect = card.getBoundingClientRect();
+  const ph = document.createElement('div');
+  ph.className = 'fi-placeholder';
+  ph.style.height = rect.height + 'px';
+  list.insertBefore(ph, card);
+  card.style.cssText += `;position:fixed;left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;z-index:9999;pointer-events:none;margin:0`;
+  card.classList.add('fi-dragging');
+  document.body.classList.add('fi-no-select');
+  const grab = Math.min(Math.max(ev.clientY - rect.top, 10), Math.max(rect.height - 10, 10));
+  _fiDrag = { list, card, ph, grab, y: ev.clientY, scroller: fiScrollParent(list), raf: 0 };
+  fiPlace();
+  window.addEventListener('pointermove', fiDragMove);
+  window.addEventListener('pointerup', fiDragEnd);
+  window.addEventListener('pointercancel', fiDragEnd);
+  _fiDrag.raf = requestAnimationFrame(fiAutoScroll);
+}
+function fiDragMove(e) { if (!_fiDrag) return; _fiDrag.y = e.clientY; fiPlace(); }
+function fiPlace() {
+  const d = _fiDrag; if (!d) return;
+  d.card.style.top = (d.y - d.grab) + 'px';
+  let before = null;
+  for (const c of d.list.children) {
+    if (c === d.card || c === d.ph) continue;
+    const r = c.getBoundingClientRect();
+    if (d.y < r.top + r.height / 2) { before = c; break; }
+  }
+  if (before) { if (d.ph.nextElementSibling !== before) d.list.insertBefore(d.ph, before); }
+  else if (d.list.lastElementChild !== d.ph) d.list.appendChild(d.ph);
+}
+function fiAutoScroll() {
+  const d = _fiDrag; if (!d) return;
+  const vh = window.innerHeight, edge = 90;
+  let dy = 0;
+  if (d.y < edge) dy = -Math.ceil((edge - d.y) / 5);
+  else if (d.y > vh - edge) dy = Math.ceil((d.y - (vh - edge)) / 5);
+  if (dy) { if (d.scroller === window) window.scrollBy(0, dy); else d.scroller.scrollTop += dy; fiPlace(); }
+  d.raf = requestAnimationFrame(fiAutoScroll);
+}
+function fiDragEnd() {
+  const d = _fiDrag; if (!d) return;
+  _fiDrag = null;
+  cancelAnimationFrame(d.raf);
+  window.removeEventListener('pointermove', fiDragMove);
+  window.removeEventListener('pointerup', fiDragEnd);
+  window.removeEventListener('pointercancel', fiDragEnd);
+  d.list.insertBefore(d.card, d.ph);
+  d.ph.remove();
+  const order = [...d.list.children].filter(c => c.classList.contains('field-item')).map(c => +c.dataset.idx);
+  d.list.classList.remove('fi-sorting');
+  document.body.classList.remove('fi-no-select');
+  if (order.some((v, k) => v !== k)) { const old = S.editFields; S.editFields = order.map(k => old[k]); }
+  renderFieldsList();
+}
+// Keyboard: focus the grip, then Arrow Up / Down moves the field
+function fiHandleKey(e, i) {
+  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+  e.preventDefault();
+  const j = i + (e.key === 'ArrowUp' ? -1 : 1);
   if (j < 0 || j >= S.editFields.length) return;
   [S.editFields[i], S.editFields[j]] = [S.editFields[j], S.editFields[i]];
   renderFieldsList();
+  const hs = document.querySelectorAll('.fi-handle'); if (hs[j]) hs[j].focus();
+}
+// Clicking the coloured card header (not its inputs / buttons) opens / closes the options
+function fieldHeaderClick(e, i) {
+  if (e.target.closest('input,select,button,textarea,a,.fi-handle')) return;
+  toggleFieldExpand(i);
 }
 
 function showToastSafe(msg) {
@@ -1402,35 +1474,36 @@ function renderFieldsList() {
   if (!list) return;
 
   if (!S.editFields.length) {
-    list.innerHTML = `<div style="text-align:center;padding:24px;color:#3d4560;font-family:'JetBrains Mono',monospace;font-size:.78em">No fields yet. Click "Add Field" to start.</div>`;
+    list.innerHTML = `<div class="fb-empty">No fields yet. Use <b>Add field</b> below to start.</div>`;
   } else {
     list.innerHTML = S.editFields.map((f, i) => {
       const needsChoices = ['dropdown', 'radio', 'checkbox'].includes(f.type);
       const typeOpts = FIELD_TYPES.map(t =>
         `<option value="${t.val}" ${f.type === t.val ? 'selected' : ''}>${t.label}</option>`
       ).join('');
+      const col = FIELD_COLORS[i % FIELD_COLORS.length];
       return `
-        <div class="field-item ${f.expanded ? 'expanded' : ''}">
-          <div class="field-item-header">
-            <span class="field-drag">&#8801;</span>
-            <input class="field-title-input" value="${f.title}" placeholder="Field name…"
+        <div class="field-item ${f.expanded ? 'expanded' : ''}" data-idx="${i}" style="--fc:${col[0]};--fc-rgb:${col[1]}">
+          <div class="field-item-header" onclick="fieldHeaderClick(event,${i})" title="Click to ${f.expanded ? 'close' : 'open'} options">
+            <span class="fi-handle" title="Drag to reorder" tabindex="0" onpointerdown="fiDragStart(event,${i})" onkeydown="fiHandleKey(event,${i})">
+              <svg width="14" height="18" viewBox="0 0 14 18" fill="currentColor"><circle cx="4" cy="4" r="1.7"/><circle cx="10" cy="4" r="1.7"/><circle cx="4" cy="9" r="1.7"/><circle cx="10" cy="9" r="1.7"/><circle cx="4" cy="14" r="1.7"/><circle cx="10" cy="14" r="1.7"/></svg>
+            </span>
+            <span class="fi-num">${i + 1}</span>
+            <input class="field-title-input" value="${afEsc(f.title)}" placeholder="Field name…"
               oninput="S.editFields[${i}].title=this.value;renderRenameSection()">
             <select class="field-type-select" onchange="updateField(${i},'type',this.value)">
               ${typeOpts}
             </select>
-            <div class="field-item-actions" style="margin-left:auto">
-              <button class="field-expand-btn" onclick="toggleFieldExpand(${i})" title="${f.expanded ? 'Collapse' : 'Options'}">${f.expanded ? '&#9650;' : '&#9660;'}</button>
-              <button class="field-move-btn ${S.structSafeMode ? 'field-btn-guarded' : ''}" onclick="moveField(${i},-1)" title="${S.structSafeMode ? 'Move up (will confirm — form has responses)' : 'Move up'}">&#8593;${S.structSafeMode ? '<span style=\"font-size:.6em;margin-left:1px\" title=\"Protected\">&#128274;</span>' : ''}</button>
-              <button class="field-move-btn ${S.structSafeMode ? 'field-btn-guarded' : ''}" onclick="moveField(${i},1)" title="${S.structSafeMode ? 'Move down (will confirm — form has responses)' : 'Move down'}">&#8595;${S.structSafeMode ? '<span style=\"font-size:.6em;margin-left:1px\">&#128274;</span>' : ''}</button>
-              <button class="field-del-btn ${S.structSafeMode ? 'field-btn-guarded-del' : ''}" onclick="removeField(${i})" title="${S.structSafeMode ? 'Delete (will confirm — form has responses)' : 'Delete field'}">&#215;${S.structSafeMode ? '<span style=\"font-size:.6em;margin-left:1px\">&#128274;</span>' : ''}</button>
-            </div>
+            <span class="fi-req ${f.required ? 'on' : ''}">${f.required ? 'Required' : 'Optional'}</span>
+            <button type="button" class="field-del-btn" onclick="removeField(${i})" title="Delete field">&#215;</button>
+            <svg class="fi-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
           </div>
           ${f.expanded ? `
           <div class="field-choices-wrap">
             <div class="a-toggle-row" style="margin-bottom:${needsChoices ? '10px' : '0'}">
               <span class="a-toggle-label">Required field</span>
               <label class="toggle">
-                <input type="checkbox" ${f.required ? 'checked' : ''} onchange="S.editFields[${i}].required=this.checked">
+                <input type="checkbox" ${f.required ? 'checked' : ''} onchange="S.editFields[${i}].required=this.checked;var c=this.closest('.field-item').querySelector('.fi-req');c.textContent=this.checked?'Required':'Optional';c.classList.toggle('on',this.checked)">
                 <span class="toggle-track"></span>
               </label>
             </div>
