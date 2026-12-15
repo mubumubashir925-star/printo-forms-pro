@@ -1421,8 +1421,21 @@ function fiHandleKey(e, i) {
 }
 // Clicking the coloured card header (not its inputs / buttons) opens / closes the options
 function fieldHeaderClick(e, i) {
-  if (e.target.closest('input,select,button,textarea,a,.fi-handle')) return;
+  if (e.target.closest('input,select,button,textarea,a,label,.fi-req,.fi-handle')) return;
+  const f = S.editFields[i];
+  if (!f || !(['dropdown', 'radio', 'checkbox', 'file'].includes(f.type))) return;   // nothing to open for simple fields
   toggleFieldExpand(i);
+}
+
+// "Depends on another field" switch (cascading dropdowns)
+function toggleDependsOn(i, on) {
+  const f = S.editFields[i];
+  if (on) { f._depOn = true; renderFieldsList(); return; }
+  const hasData = f.dependsOn && Object.keys(f.optionsMap || {}).length;
+  const apply = () => { f._depOn = false; if (f.dependsOn) { f.dependsOn = ''; f.optionsMap = {}; f.choices = []; } renderFieldsList(); };
+  if (!hasData) { apply(); return; }
+  renderFieldsList();   // put the switch back until the user confirms
+  confirm('Turn off dependency?', 'The options you entered for each parent value will be removed.', apply, true, 'Yes, turn off', 'Keep');
 }
 
 function showToastSafe(msg) {
@@ -1478,13 +1491,14 @@ function renderFieldsList() {
   } else {
     list.innerHTML = S.editFields.map((f, i) => {
       const needsChoices = ['dropdown', 'radio', 'checkbox'].includes(f.type);
+      const hasOpts = needsChoices || f.type === 'file';   // only these types have extra options to expand
       const typeOpts = FIELD_TYPES.map(t =>
         `<option value="${t.val}" ${f.type === t.val ? 'selected' : ''}>${t.label}</option>`
       ).join('');
       const col = FIELD_COLORS[i % FIELD_COLORS.length];
       return `
-        <div class="field-item ${f.expanded ? 'expanded' : ''}" data-idx="${i}" style="--fc:${col[0]};--fc-rgb:${col[1]}">
-          <div class="field-item-header" onclick="fieldHeaderClick(event,${i})" title="Click to ${f.expanded ? 'close' : 'open'} options">
+        <div class="field-item ${(f.expanded && hasOpts) ? 'expanded' : ''} ${hasOpts ? '' : 'no-opts'}" data-idx="${i}" style="--fc:${col[0]};--fc-rgb:${col[1]}">
+          <div class="field-item-header" onclick="fieldHeaderClick(event,${i})" ${hasOpts ? `title="Click to ${f.expanded ? 'close' : 'open'} options"` : ''}>
             <span class="fi-handle" title="Drag to reorder" tabindex="0" onpointerdown="fiDragStart(event,${i})" onkeydown="fiHandleKey(event,${i})">
               <svg width="14" height="18" viewBox="0 0 14 18" fill="currentColor"><circle cx="4" cy="4" r="1.7"/><circle cx="10" cy="4" r="1.7"/><circle cx="4" cy="9" r="1.7"/><circle cx="10" cy="9" r="1.7"/><circle cx="4" cy="14" r="1.7"/><circle cx="10" cy="14" r="1.7"/></svg>
             </span>
@@ -1494,19 +1508,15 @@ function renderFieldsList() {
             <select class="field-type-select" onchange="updateField(${i},'type',this.value)">
               ${typeOpts}
             </select>
-            <span class="fi-req ${f.required ? 'on' : ''}">${f.required ? 'Required' : 'Optional'}</span>
+            <span class="fi-req ${f.required ? 'on' : ''}" title="Required field">
+              <span class="fi-req-lbl">Required</span>
+              <label class="toggle"><input type="checkbox" ${f.required ? 'checked' : ''} onchange="S.editFields[${i}].required=this.checked;this.closest('.fi-req').classList.toggle('on',this.checked)"><span class="toggle-track"></span></label>
+            </span>
             <button type="button" class="field-del-btn" onclick="removeField(${i})" title="Delete field">&#215;</button>
-            <svg class="fi-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+            ${hasOpts ? `<svg class="fi-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>` : ''}
           </div>
-          ${f.expanded ? `
+          ${(f.expanded && hasOpts) ? `
           <div class="field-choices-wrap">
-            <div class="a-toggle-row" style="margin-bottom:${needsChoices ? '10px' : '0'}">
-              <span class="a-toggle-label">Required field</span>
-              <label class="toggle">
-                <input type="checkbox" ${f.required ? 'checked' : ''} onchange="S.editFields[${i}].required=this.checked;var c=this.closest('.field-item').querySelector('.fi-req');c.textContent=this.checked?'Required':'Optional';c.classList.toggle('on',this.checked)">
-                <span class="toggle-track"></span>
-              </label>
-            </div>
             ${needsChoices ? (() => {
               // Which other dropdown fields could this one depend on?
               const parentCandidates = S.editFields
@@ -1514,16 +1524,21 @@ function renderFieldsList() {
                 .map(pf => `<option value="${pf.id}" ${f.dependsOn===pf.id?'selected':''}>${pf.title||'(untitled)'}</option>`)
                 .join('');
 
+              const depOn = !!f.dependsOn || !!f._depOn;
               const dependsOnSelect = `
-                <label class="a-label" style="margin-top:12px;margin-bottom:4px">Depends on (cascading)</label>
-                <select class="field-type-select" style="width:100%;margin-bottom:4px"
-                  onchange="updateField(${i},'dependsOn',this.value);renderFieldsList()">
-                  <option value="">— None (independent dropdown) —</option>
-                  ${parentCandidates}
-                </select>
-                <div class="a-hint" style="margin-bottom:10px">If set, this dropdown only shows options matching the parent field's selection.</div>`;
+                <div class="fb-dep">
+                  <span class="fb-dep-lbl">Depends on another field</span>
+                  <label class="toggle"><input type="checkbox" ${depOn ? 'checked' : ''} ${(!parentCandidates && !depOn) ? 'disabled' : ''} onchange="toggleDependsOn(${i},this.checked)"><span class="toggle-track"></span></label>
+                  ${depOn
+                    ? `<select class="field-type-select fb-dep-select" onchange="updateField(${i},'dependsOn',this.value);renderFieldsList()">
+                         <option value="">Select parent field…</option>
+                         ${parentCandidates}
+                       </select>`
+                    : `<span class="fb-dep-note">${parentCandidates ? 'Show different options depending on another dropdown (e.g. Course → Branch)' : 'Add another dropdown field first to use this'}</span>`}
+                </div>`;
 
-              if (f.dependsOn) {
+              if (depOn) {
+                if (!f.dependsOn) return dependsOnSelect + `<div class="a-hint" style="margin-top:8px">Choose the parent field above, then enter the options for each of its values.</div>`;
                 // Find parent field choices to build the map UI
                 const parentField = S.editFields.find(pf => pf.id === f.dependsOn);
                 const parentChoices = parentField ? (parentField.choices || []) : [];
@@ -1542,11 +1557,11 @@ function renderFieldsList() {
                     </div>`;
                 }).join('');
                 return dependsOnSelect + `
-                  <label class="a-label" style="margin-top:4px;margin-bottom:6px">Options per parent value (one per line):</label>
-                  ${mapSections}`;
+                  <label class="a-label" style="margin-top:12px;margin-bottom:6px">Options per parent value (one per line)</label>
+                  <div class="fb-map-grid">${mapSections}</div>`;
               } else {
                 return dependsOnSelect + `
-                  <label class="a-label" style="margin-top:10px">Options (one per line)</label>
+                  <label class="a-label" style="margin-top:12px">Options (one per line)</label>
                   <textarea class="a-input a-textarea" style="min-height:80px;font-family:'JetBrains Mono',monospace;font-size:.8em"
                     placeholder="Option 1&#10;Option 2&#10;Option 3"
                     oninput="S.editFields[${i}].choices=this.value.split('\\n').map(s=>s.trim()).filter(Boolean)">${(f.choices || []).join('\n')}</textarea>

@@ -2175,6 +2175,18 @@ body.fi-no-select{user-select:none;-webkit-user-select:none;cursor:grabbing}
   .admin-wrap[data-theme] .field-item-header{flex-wrap:wrap;gap:8px}
   .admin-wrap[data-theme] .field-item .field-title-input{flex:1 1 120px}
   .admin-wrap[data-theme] .field-item .field-type-select{order:5;flex:1 1 100%;min-width:0}
-  .fi-req{display:none}
+  .fi-req{order:4}
   .admin-wrap[data-theme] .builder-section{padding:18px}
 }
+
+/* Required switch lives in the card header; dependency row is compact */
+.admin-wrap[data-theme] .fi-req,.admin-wrap[data-theme] .fi-req.on{display:inline-flex;align-items:center;gap:8px;padding:0 2px;border:0;background:transparent;border-radius:0;flex-shrink:0}
+.fi-req-lbl{font-size:.72em;font-weight:700;color:var(--p-muted);letter-spacing:.2px}
+.fi-req.on .fi-req-lbl{color:var(--fc)}
+.field-item.no-opts .field-item-header{cursor:default}
+.fb-dep{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 12px;border-radius:11px;background:rgba(var(--fc-rgb),.07);border:1px solid rgba(var(--fc-rgb),.22)}
+.fb-dep-lbl{font-size:.84em;font-weight:700}
+.fb-dep-select{flex:1;min-width:200px}
+.fb-dep-note{flex:1;min-width:180px;font-size:.74em;color:var(--p-muted)}
+.fb-map-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+.fb-map-grid > div{margin-bottom:0 !important}
