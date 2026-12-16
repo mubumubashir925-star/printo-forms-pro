@@ -1427,6 +1427,14 @@ function fieldHeaderClick(e, i) {
   toggleFieldExpand(i);
 }
 
+// Asterisk button in the card header: red = required
+function toggleRequired(i, btn) {
+  const f = S.editFields[i]; f.required = !f.required;
+  btn.classList.toggle('on', f.required);
+  btn.setAttribute('aria-pressed', f.required ? 'true' : 'false');
+  btn.title = f.required ? 'Required — click to make optional' : 'Optional — click to make required';
+}
+
 // "Depends on another field" switch (cascading dropdowns)
 function toggleDependsOn(i, on) {
   const f = S.editFields[i];
@@ -1508,12 +1516,12 @@ function renderFieldsList() {
             <select class="field-type-select" onchange="updateField(${i},'type',this.value)">
               ${typeOpts}
             </select>
-            <span class="fi-req ${f.required ? 'on' : ''}" title="Required field">
-              <span class="fi-req-lbl">Required</span>
-              <label class="toggle"><input type="checkbox" ${f.required ? 'checked' : ''} onchange="S.editFields[${i}].required=this.checked;this.closest('.fi-req').classList.toggle('on',this.checked)"><span class="toggle-track"></span></label>
-            </span>
+            <button type="button" class="fi-reqbtn ${f.required ? 'on' : ''}" aria-pressed="${f.required ? 'true' : 'false'}"
+              title="${f.required ? 'Required — click to make optional' : 'Optional — click to make required'}" onclick="toggleRequired(${i},this)">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 3.5v17M4.6 7.75l14.8 8.5M19.4 7.75L4.6 16.25"/></svg>
+            </button>
             <button type="button" class="field-del-btn" onclick="removeField(${i})" title="Delete field">&#215;</button>
-            ${hasOpts ? `<svg class="fi-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>` : ''}
+            <span class="fi-chev-slot">${hasOpts ? `<svg class="fi-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>` : ''}</span>
           </div>
           ${(f.expanded && hasOpts) ? `
           <div class="field-choices-wrap">
@@ -1564,8 +1572,7 @@ function renderFieldsList() {
                   <label class="a-label" style="margin-top:12px">Options (one per line)</label>
                   <textarea class="a-input a-textarea" style="min-height:80px;font-family:'JetBrains Mono',monospace;font-size:.8em"
                     placeholder="Option 1&#10;Option 2&#10;Option 3"
-                    oninput="S.editFields[${i}].choices=this.value.split('\\n').map(s=>s.trim()).filter(Boolean)">${(f.choices || []).join('\n')}</textarea>
-                  <div class="a-hint">Enter each option on a new line</div>`;
+                    oninput="S.editFields[${i}].choices=this.value.split('\\n').map(s=>s.trim()).filter(Boolean)">${(f.choices || []).join('\n')}</textarea>`;
               }
             })() : ''}
             ${f.type === 'file' ? `
@@ -2284,6 +2291,7 @@ function openEditRecord(slug, row, answers) {
               </div>
               <div class="ef-upload-row">
                 <label class="btn-a btn-ghost-a btn-sm-a" for="ef-file-${i}" style="cursor:pointer">${url ? 'Replace photo' : 'Choose photo'}</label>
+                ${pubCameraAvailable() ? `<button type="button" class="btn-a btn-ghost-a btn-sm-a" onclick="pubTakePhoto('ef-file-${i}')">${camIcon(14)} Take photo</button>` : ''}
                 <input type="file" id="ef-file-${i}" accept="image/*" style="display:none">
                 <span class="a-hint" id="ef-hint-${i}" style="margin:0">${cropHint}${url ? ' · leave unchanged to keep current' : ''}</span>
               </div>
@@ -4325,6 +4333,7 @@ async function pubEditEntry(row) {
               <div class="uz-hint" style="font-size:.72em;color:#9ca3af">${cropHint}</div>
               <input type="file" id="pef-${i}" accept="image/*" style="position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%">
             </div>
+            ${pubCameraAvailable() ? `<div class="pub-cam-row"><span>or</span><button type="button" class="pub-cam-btn" onclick="pubTakePhoto('pef-${i}')">${camIcon(16)} Take a photo with camera</button></div>` : ''}
             <div id="pef-preview-${i}"></div>
           </div>`;
         }
@@ -4769,6 +4778,7 @@ function renderPublicField(f, i) {
         <div class="uz-hint">${cropHint}</div>
         <input type="file" id="pf-${i}" accept="image/*">
       </div>
+      ${pubCameraAvailable() ? `<div class="pub-cam-row"><span>or</span><button type="button" class="pub-cam-btn" onclick="pubTakePhoto('pf-${i}')">${camIcon(18)} Take a photo with camera</button></div>` : ''}
       <div id="pf-preview-${i}"></div>
     </div>`;
   }
@@ -4965,6 +4975,115 @@ function previewFile(input, i) {
     croppedFiles[i] = croppedFile;
     showCropPreview(preview, croppedFile, i);
   });
+}
+
+// ════════════════════════════════════════════════════════
+// CAMERA — take a photo, then it goes through exactly the same crop → preview → upload
+// flow as a photo chosen from the gallery (the captured picture is handed to the
+// field's normal file input).
+//  • Phones/tablets: opens the device camera app (front camera by default; can be switched there)
+//  • Computers: in-page webcam window with a face guide
+// ════════════════════════════════════════════════════════
+function pubIsMobile() {
+  const ua = navigator.userAgent || '';
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+function pubCameraAvailable() {
+  return pubIsMobile() || !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+}
+function camIcon(sz) {
+  return `<svg width="${sz || 18}" height="${sz || 18}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>`;
+}
+// Put a File into an <input type=file> and fire its normal "change" handler
+function pubFeedFile(inputId, file) {
+  const input = document.getElementById(inputId);
+  if (!input || !file) return;
+  try {
+    const dt = new DataTransfer(); dt.items.add(file); input.files = dt.files;
+  } catch (e) { toast('Could not use this photo — please choose it from your gallery instead', 'error'); return; }
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+}
+function pubTakePhoto(inputId) {
+  if (pubIsMobile()) {
+    const c = document.createElement('input');
+    c.type = 'file'; c.accept = 'image/*'; c.setAttribute('capture', 'user'); c.style.display = 'none';
+    c.addEventListener('change', () => { const f = c.files && c.files[0]; c.remove(); if (f) pubFeedFile(inputId, f); });
+    document.body.appendChild(c);
+    c.click();
+    return;
+  }
+  openWebcamModal(file => pubFeedFile(inputId, file));
+}
+async function openWebcamModal(onFile) {
+  if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
+    toast('Camera is not available in this browser — please choose a photo instead', 'error'); return;
+  }
+  const bd = document.createElement('div');
+  bd.className = 'cam-backdrop';
+  bd.innerHTML = `
+    <div class="cam-box">
+      <div class="cam-head"><b>Take a photo</b><button type="button" class="cam-x" id="cam-close" aria-label="Close">&times;</button></div>
+      <div class="cam-stage">
+        <video id="cam-video" autoplay playsinline muted></video>
+        <div class="cam-guide"></div>
+        <div class="cam-msg" id="cam-msg">Starting camera…</div>
+      </div>
+      <div class="cam-tip">Face the camera in good light, plain background — keep your face inside the oval.</div>
+      <div class="cam-actions">
+        <button type="button" class="cam-btn" id="cam-switch" style="visibility:hidden">Switch camera</button>
+        <button type="button" class="cam-shutter" id="cam-shot" disabled aria-label="Capture photo"></button>
+        <button type="button" class="cam-btn" id="cam-cancel">Cancel</button>
+      </div>
+    </div>`;
+  document.body.appendChild(bd);
+  const video = bd.querySelector('#cam-video'), msg = bd.querySelector('#cam-msg'), shot = bd.querySelector('#cam-shot'), sw = bd.querySelector('#cam-switch');
+  let stream = null, devices = [], devIdx = 0, mirrored = true;
+  const stop = () => { if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; } };
+  const close = () => { stop(); document.removeEventListener('keydown', onKey); bd.remove(); };
+  const onKey = e => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', onKey);
+  bd.querySelector('#cam-close').onclick = close;
+  bd.querySelector('#cam-cancel').onclick = close;
+  bd.onclick = e => { if (e.target === bd) close(); };
+
+  async function start(deviceId) {
+    stop(); shot.disabled = true; msg.style.display = 'flex'; msg.textContent = 'Starting camera…';
+    try {
+      const video_c = deviceId ? { deviceId: { exact: deviceId } } : { facingMode: 'user' };
+      stream = await navigator.mediaDevices.getUserMedia({ video: { ...video_c, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+      video.srcObject = stream;
+      await video.play().catch(() => {});
+      const st = stream.getVideoTracks()[0].getSettings();
+      mirrored = st.facingMode !== 'environment';
+      video.classList.toggle('cam-mirror', mirrored);
+      msg.style.display = 'none'; shot.disabled = false;
+      try { devices = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput'); } catch (e) {}
+      const k = devices.findIndex(d => d.deviceId === st.deviceId); if (k >= 0) devIdx = k;
+      sw.style.visibility = devices.length > 1 ? 'visible' : 'hidden';
+    } catch (err) {
+      shot.disabled = true;
+      const n = err && err.name;
+      msg.style.display = 'flex';
+      msg.textContent = (n === 'NotAllowedError' || n === 'SecurityError')
+        ? 'Camera permission is blocked. Click the lock icon next to the web address, allow Camera, then try again — or choose a photo from your files.'
+        : (n === 'NotFoundError' || n === 'OverconstrainedError')
+          ? 'No camera was found on this device. Please choose a photo from your files instead.'
+          : 'Could not start the camera. Please choose a photo from your files instead.';
+    }
+  }
+  sw.onclick = () => { if (devices.length > 1) { devIdx = (devIdx + 1) % devices.length; start(devices[devIdx].deviceId); } };
+  shot.onclick = () => {
+    const w = video.videoWidth, h = video.videoHeight;
+    if (!w || !h) return;
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    cv.getContext('2d').drawImage(video, 0, 0, w, h);          // saved un-mirrored, like a normal photo
+    cv.toBlob(blob => {
+      if (!blob) { toast('Could not capture the photo — please try again', 'error'); return; }
+      close();
+      onFile(new File([blob], 'camera-' + Date.now() + '.jpg', { type: 'image/jpeg' }));
+    }, 'image/jpeg', 0.92);
+  };
+  start();
 }
 
 function attachPublicFileHandlers() {

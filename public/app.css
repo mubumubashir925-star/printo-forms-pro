@@ -2190,3 +2190,37 @@ body.fi-no-select{user-select:none;-webkit-user-select:none;cursor:grabbing}
 .fb-dep-note{flex:1;min-width:180px;font-size:.74em;color:var(--p-muted)}
 .fb-map-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
 .fb-map-grid > div{margin-bottom:0 !important}
+
+/* Header columns: fixed widths so every card lines up */
+.admin-wrap[data-theme] .field-item .field-type-select{flex:0 0 150px;width:150px;min-width:150px}
+.fi-chev-slot{width:18px;height:18px;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center}
+.fi-reqbtn{width:30px;height:30px;border-radius:9px;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;
+  border:1px dashed var(--p-border2);background:transparent;color:var(--p-muted);opacity:.7;transition:all .15s}
+.fi-reqbtn:hover{opacity:1;border-color:#ef4444;color:#ef4444}
+.fi-reqbtn.on{opacity:1;border:1px solid rgba(239,68,68,.45);background:rgba(239,68,68,.14);color:#ef4444}
+@media (max-width:640px){
+  .admin-wrap[data-theme] .field-item .field-type-select{flex:1 1 100%;width:auto;min-width:0}
+}
+
+/* ── Camera: button under the upload zone + webcam window (computers) ── */
+.pub-cam-row{display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:10px}
+.pub-cam-row > span{font-size:.72em;font-weight:700;letter-spacing:.8px;text-transform:uppercase;opacity:.5}
+.pub-cam-btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;width:100%;min-height:46px;padding:10px 16px;border-radius:12px;cursor:pointer;
+  font-family:inherit;font-size:.92em;font-weight:700;color:var(--form-acc,#2563eb);background:rgba(37,99,235,.07);border:1.5px solid var(--form-acc,#2563eb);transition:all .15s}
+.pub-cam-btn:hover{background:var(--form-acc,#2563eb);color:#fff}
+.cam-backdrop{position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.78);display:flex;align-items:center;justify-content:center;padding:16px}
+.cam-box{width:min(580px,100%);background:#0f1117;color:#fff;border-radius:18px;padding:16px;box-shadow:0 24px 70px rgba(0,0,0,.6)}
+.cam-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;font-size:1em}
+.cam-x{background:none;border:0;color:#9aa3b8;font-size:1.6em;line-height:1;cursor:pointer;padding:0 4px}
+.cam-stage{position:relative;aspect-ratio:4/3;background:#000;border-radius:12px;overflow:hidden}
+.cam-stage video{width:100%;height:100%;object-fit:cover;display:block}
+.cam-stage video.cam-mirror{transform:scaleX(-1)}
+.cam-guide{position:absolute;left:50%;top:47%;width:44%;aspect-ratio:3/4;transform:translate(-50%,-50%);border:2px dashed rgba(255,255,255,.85);border-radius:50%;pointer-events:none;box-shadow:0 0 0 999px rgba(0,0,0,.38)}
+.cam-msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:22px;font-size:.9em;line-height:1.5;background:rgba(0,0,0,.72);color:#e6e9f2}
+.cam-tip{font-size:.78em;color:#9aa3b8;text-align:center;margin:10px 0 4px}
+.cam-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:10px}
+.cam-btn{min-width:110px;padding:10px 14px;border-radius:10px;border:1px solid rgba(255,255,255,.18);background:transparent;color:#e6e9f2;font-family:inherit;font-size:.85em;font-weight:600;cursor:pointer}
+.cam-btn:hover{background:rgba(255,255,255,.08)}
+.cam-shutter{width:62px;height:62px;border-radius:50%;border:4px solid #fff;background:#fff;box-shadow:0 0 0 3px rgba(255,255,255,.25) inset,0 0 0 2px #0f1117 inset;cursor:pointer;transition:transform .1s}
+.cam-shutter:active{transform:scale(.92)}
+.cam-shutter:disabled{opacity:.4;cursor:not-allowed}
