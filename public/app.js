@@ -1316,7 +1316,7 @@ function addFieldFromPreset(idx) {
 function addField() {
   // Adding at end is always safe — never blocked
   S.editFields.forEach(f => { f.expanded = false; });
-  S.editFields.push({ id: 'fld_' + Date.now(), title: '', type: 'text', required: false, choices: [], dependsOn: '', optionsMap: {}, expanded: true });
+  S.editFields.push({ id: 'fld_' + Date.now(), title: '', type: 'text', required: true, choices: [], dependsOn: '', optionsMap: {}, expanded: true });
   renderFieldsList();
   setTimeout(() => {
     const inputs = document.querySelectorAll('.field-title-input');
@@ -3100,6 +3100,7 @@ function renderFormUI(slug, formDef) {
 
   // Attach crop-based file handlers
   attachPublicFileHandlers();
+  pubRestoreDraft();
 
   // Apply saved pub theme
   applyPubTheme();
@@ -4797,6 +4798,7 @@ function openCustomSelect(idx) {
   if (isOpen) { closeCustomSelect(idx); return; }
   trigger.classList.add('open');
   opts.style.display = 'block';
+  pubDropdownSearchInit(opts);
   // Close on outside click
   setTimeout(() => {
     document.addEventListener('click', function handler(e) {
@@ -4806,6 +4808,38 @@ function openCustomSelect(idx) {
       }
     });
   }, 0);
+}
+
+
+// Search box inside long dropdowns (more than 8 options): type to filter, then tap an option
+function pubDropdownSearchInit(opts) {
+  const all = opts.querySelectorAll('.pub-custom-opt');
+  if (all.length <= 8) return;
+  let box = opts.querySelector('.pub-opt-search');
+  if (!box) { // created fresh, also after a cascading dropdown repopulates its options
+    box = document.createElement('div');
+    box.className = 'pub-opt-search';
+    box.innerHTML = '<input type="text" class="pub-opt-search-input" placeholder="Type to search…" autocomplete="off" autocapitalize="off" spellcheck="false">';
+    opts.insertBefore(box, opts.firstChild);
+    const inp = box.firstChild;
+    inp.addEventListener('input', () => {
+      const q = inp.value.trim().toLowerCase();
+      let shown = 0;
+      opts.querySelectorAll('.pub-custom-opt').forEach(o => {
+        const hit = !q || o.textContent.toLowerCase().includes(q);
+        o.style.display = hit ? '' : 'none';
+        if (hit) shown++;
+      });
+      let none = opts.querySelector('.pub-opt-none');
+      if (!shown && !none) { none = document.createElement('div'); none.className = 'pub-opt-none'; none.textContent = 'No match'; opts.appendChild(none); }
+      if (shown && none) none.remove();
+    });
+  }
+  const inp = box.firstChild;
+  inp.value = '';
+  opts.querySelectorAll('.pub-custom-opt').forEach(o => { o.style.display = ''; });
+  opts.querySelector('.pub-opt-none')?.remove();
+  setTimeout(() => inp.focus(), 0);
 }
 
 function closeCustomSelect(idx) {
@@ -4828,6 +4862,7 @@ function pickCustomOpt(idx, value) {
     o.classList.toggle('selected', o.dataset.val === value);
   });
   closeCustomSelect(idx);
+  setTimeout(pubSaveDraft, 0); // after cascade has run
   // Clear error state if any
   const wrap = document.getElementById('pf-wrap-' + idx);
   if (wrap) { wrap.classList.remove('form-field-error'); const m = wrap.querySelector('.form-field-error-msg'); if(m) m.remove(); }
@@ -4960,6 +4995,58 @@ function maskDate(input) {
   input.value = v;
 }
 
+
+// ── Draft autosave: keeps typed details if the browser reloads the page while the camera app is open ──
+function pubSaveDraft() {
+  try {
+    if (!_pubSlug || !_pubFields.length) return;
+    const d = {};
+    _pubFields.forEach((f, i) => {
+      const t = (f.type || '').toUpperCase();
+      if (t.includes('FILE_UPLOAD')) return;
+      if (t.includes('CHECKBOX')) {
+        d[i] = (f.choices || []).filter((c, ci) => { const cb = document.getElementById('pf-cb-' + i + '-' + ci); return cb && cb.checked; });
+      } else {
+        const el = document.getElementById('pf-' + i);
+        if (el) d[i] = el.value;
+      }
+    });
+    sessionStorage.setItem('pf_draft_' + _pubSlug, JSON.stringify({ t: Date.now(), ids: _pubFields.map(f => f.id).join('|'), d }));
+  } catch (e) {}
+}
+function pubRestoreDraft() {
+  try {
+    const raw = sessionStorage.getItem('pf_draft_' + _pubSlug);
+    const camPending = sessionStorage.getItem('pf_cam_pending');
+    sessionStorage.removeItem('pf_cam_pending');
+    if (!raw) return;
+    const o = JSON.parse(raw);
+    // ignore drafts older than 30 min or from an edited form layout
+    if (Date.now() - o.t > 30 * 60 * 1000 || o.ids !== _pubFields.map(f => f.id).join('|')) { sessionStorage.removeItem('pf_draft_' + _pubSlug); return; }
+    const isList = f => /LIST|MULTIPLE_CHOICE/.test((f.type || '').toUpperCase());
+    // parents first, then cascading children
+    [false, true].forEach(child => {
+      _pubFields.forEach((f, i) => {
+        const v = o.d[i];
+        if (v === undefined || v === '' || (Array.isArray(v) && !v.length)) return;
+        const t = (f.type || '').toUpperCase();
+        if (t.includes('CHECKBOX')) {
+          if (child) return;
+          (f.choices || []).forEach((c, ci) => { const cb = document.getElementById('pf-cb-' + i + '-' + ci); if (cb) cb.checked = v.includes(c); });
+        } else if (isList(f)) {
+          if (!!f.dependsOn === child) pickCustomOpt(i, v);
+        } else if (!child) {
+          const el = document.getElementById('pf-' + i);
+          if (el) el.value = v;
+        }
+      });
+    });
+    if (camPending) toast('Page reloaded while using the camera. Your details are restored — please take the photo again.', 'error');
+  } catch (e) {}
+}
+document.addEventListener('input',  e => { if (e.target && /^pf-/.test(e.target.id || '')) pubSaveDraft(); });
+document.addEventListener('change', e => { if (e.target && /^pf-cb-/.test(e.target.id || '')) pubSaveDraft(); });
+
 // Map: field index -> cropped File (public form)
 const croppedFiles = {};
 
@@ -5009,6 +5096,9 @@ function pubTakePhoto(inputId) {
     c.type = 'file'; c.accept = 'image/*'; c.setAttribute('capture', 'user'); c.style.display = 'none';
     c.addEventListener('change', () => { const f = c.files && c.files[0]; c.remove(); if (f) pubFeedFile(inputId, f); });
     document.body.appendChild(c);
+    pubSaveDraft();
+    try { sessionStorage.setItem('pf_cam_pending', '1'); } catch (e) {}
+    window.addEventListener('focus', () => setTimeout(() => { try { sessionStorage.removeItem('pf_cam_pending'); } catch (e) {} }, 1500), { once: true });
     c.click();
     return;
   }
@@ -5448,6 +5538,7 @@ async function submitPublicForm(slug) {
       _pubOwnCount++;
       updateCountBadges();
       toast('Submitted successfully!', 'success');
+      try { sessionStorage.removeItem('pf_draft_' + slug); } catch (e) {}
       // Reset form fields in place — no page navigation
       fields.forEach((f, i) => {
         const el = document.getElementById('pf-' + i);
