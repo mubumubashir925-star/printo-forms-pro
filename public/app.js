@@ -5090,21 +5090,25 @@ function pubFeedFile(inputId, file) {
   } catch (e) { toast('Could not use this photo — please choose it from your gallery instead', 'error'); return; }
   input.dispatchEvent(new Event('change', { bubbles: true }));
 }
-function pubTakePhoto(inputId) {
-  if (pubIsMobile()) {
-    const c = document.createElement('input');
-    c.type = 'file'; c.accept = 'image/*'; c.setAttribute('capture', 'user'); c.style.display = 'none';
-    c.addEventListener('change', () => { const f = c.files && c.files[0]; c.remove(); if (f) pubFeedFile(inputId, f); });
-    document.body.appendChild(c);
-    pubSaveDraft();
-    try { sessionStorage.setItem('pf_cam_pending', '1'); } catch (e) {}
-    window.addEventListener('focus', () => setTimeout(() => { try { sessionStorage.removeItem('pf_cam_pending'); } catch (e) {} }, 1500), { once: true });
-    c.click();
-    return;
-  }
-  openWebcamModal(file => pubFeedFile(inputId, file));
+// Fallback: phone's own camera app (page may get reloaded by the browser while it is open)
+function pubNativeCapture(inputId) {
+  const c = document.createElement('input');
+  c.type = 'file'; c.accept = 'image/*'; c.setAttribute('capture', 'user'); c.style.display = 'none';
+  c.addEventListener('change', () => { const f = c.files && c.files[0]; c.remove(); if (f) pubFeedFile(inputId, f); });
+  document.body.appendChild(c);
+  pubSaveDraft();
+  try { sessionStorage.setItem('pf_cam_pending', '1'); } catch (e) {}
+  window.addEventListener('focus', () => setTimeout(() => { try { sessionStorage.removeItem('pf_cam_pending'); } catch (e) {} }, 1500), { once: true });
+  c.click();
 }
-async function openWebcamModal(onFile) {
+function pubTakePhoto(inputId) {
+  const hasLive = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  if (!hasLive) { if (pubIsMobile()) pubNativeCapture(inputId); else toast('Camera is not available in this browser — please choose a photo instead', 'error'); return; }
+  // In-page camera: the page never leaves the browser, so nothing can be lost.
+  // On phones, if the live camera cannot start (blocked / in-app browser), fall back to the camera app.
+  openWebcamModal(file => pubFeedFile(inputId, file), pubIsMobile() ? () => pubNativeCapture(inputId) : null);
+}
+async function openWebcamModal(onFile, onFail) {
   if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
     toast('Camera is not available in this browser — please choose a photo instead', 'error'); return;
   }
@@ -5127,7 +5131,8 @@ async function openWebcamModal(onFile) {
     </div>`;
   document.body.appendChild(bd);
   const video = bd.querySelector('#cam-video'), msg = bd.querySelector('#cam-msg'), shot = bd.querySelector('#cam-shot'), sw = bd.querySelector('#cam-switch');
-  let stream = null, devices = [], devIdx = 0, mirrored = true;
+  let stream = null, devices = [], devIdx = 0, mirrored = true, started = false;
+  const stageEl = bd.querySelector('.cam-stage'), portrait = pubIsMobile();
   const stop = () => { if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; } };
   const close = () => { stop(); document.removeEventListener('keydown', onKey); bd.remove(); };
   const onKey = e => { if (e.key === 'Escape') close(); };
@@ -5140,17 +5145,24 @@ async function openWebcamModal(onFile) {
     stop(); shot.disabled = true; msg.style.display = 'flex'; msg.textContent = 'Starting camera…';
     try {
       const video_c = deviceId ? { deviceId: { exact: deviceId } } : { facingMode: 'user' };
-      stream = await navigator.mediaDevices.getUserMedia({ video: { ...video_c, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+      stream = await navigator.mediaDevices.getUserMedia({ video: { ...video_c, ...(portrait ? { width: { ideal: 1440 }, height: { ideal: 1920 } } : { width: { ideal: 1920 }, height: { ideal: 1080 } }) }, audio: false });
       video.srcObject = stream;
       await video.play().catch(() => {});
       const st = stream.getVideoTracks()[0].getSettings();
       mirrored = st.facingMode !== 'environment';
       video.classList.toggle('cam-mirror', mirrored);
-      msg.style.display = 'none'; shot.disabled = false;
+      msg.style.display = 'none'; shot.disabled = false; started = true;
       try { devices = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput'); } catch (e) {}
       const k = devices.findIndex(d => d.deviceId === st.deviceId); if (k >= 0) devIdx = k;
       sw.style.visibility = devices.length > 1 ? 'visible' : 'hidden';
     } catch (err) {
+      if (onFail && !started) {
+        // phone: offer the camera app. A tap is needed (browsers block opening it without one).
+        shot.disabled = true; msg.style.display = 'flex';
+        msg.innerHTML = '<div style="text-align:center;padding:0 16px">Live camera could not start.<br><button type="button" id="cam-native" class="cam-btn" style="margin-top:12px">Use phone camera app</button></div>';
+        msg.querySelector('#cam-native').onclick = () => { close(); onFail(); };
+        return;
+      }
       shot.disabled = true;
       const n = err && err.name;
       msg.style.display = 'flex';
@@ -5165,8 +5177,14 @@ async function openWebcamModal(onFile) {
   shot.onclick = () => {
     const w = video.videoWidth, h = video.videoHeight;
     if (!w || !h) return;
-    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
-    cv.getContext('2d').drawImage(video, 0, 0, w, h);          // saved un-mirrored, like a normal photo
+    // On phones, save exactly what is visible in the frame (cover-crop to the stage shape)
+    let sx = 0, sy = 0, sw = w, sh = h;
+    if (portrait && stageEl.clientWidth && stageEl.clientHeight) {
+      const ar = stageEl.clientWidth / stageEl.clientHeight;
+      if (w / h > ar) { sw = h * ar; sx = (w - sw) / 2; } else { sh = w / ar; sy = (h - sh) / 2; }
+    }
+    const cv = document.createElement('canvas'); cv.width = Math.round(sw); cv.height = Math.round(sh);
+    cv.getContext('2d').drawImage(video, sx, sy, sw, sh, 0, 0, cv.width, cv.height);   // saved un-mirrored, like a normal photo
     cv.toBlob(blob => {
       if (!blob) { toast('Could not capture the photo — please try again', 'error'); return; }
       close();
