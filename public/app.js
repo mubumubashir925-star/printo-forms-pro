@@ -5093,7 +5093,7 @@ function pubFeedFile(inputId, file) {
 // Fallback: phone's own camera app (page may get reloaded by the browser while it is open)
 function pubNativeCapture(inputId) {
   const c = document.createElement('input');
-  c.type = 'file'; c.accept = 'image/*'; c.setAttribute('capture', 'user'); c.style.display = 'none';
+  c.type = 'file'; c.accept = 'image/*'; c.setAttribute('capture', 'environment'); c.style.display = 'none';
   c.addEventListener('change', () => { const f = c.files && c.files[0]; c.remove(); if (f) pubFeedFile(inputId, f); });
   document.body.appendChild(c);
   pubSaveDraft();
@@ -5144,12 +5144,12 @@ async function openWebcamModal(onFile, onFail) {
   async function start(deviceId) {
     stop(); shot.disabled = true; msg.style.display = 'flex'; msg.textContent = 'Starting camera…';
     try {
-      const video_c = deviceId ? { deviceId: { exact: deviceId } } : { facingMode: 'user' };
+      const video_c = deviceId ? { deviceId: { exact: deviceId } } : { facingMode: portrait ? 'environment' : 'user' };
       stream = await navigator.mediaDevices.getUserMedia({ video: { ...video_c, ...(portrait ? { width: { ideal: 1440 }, height: { ideal: 1920 } } : { width: { ideal: 1920 }, height: { ideal: 1080 } }) }, audio: false });
       video.srcObject = stream;
       await video.play().catch(() => {});
       const st = stream.getVideoTracks()[0].getSettings();
-      mirrored = st.facingMode !== 'environment';
+      mirrored = st.facingMode ? st.facingMode !== 'environment' : (!deviceId && !portrait);
       video.classList.toggle('cam-mirror', mirrored);
       msg.style.display = 'none'; shot.disabled = false; started = true;
       try { devices = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput'); } catch (e) {}
