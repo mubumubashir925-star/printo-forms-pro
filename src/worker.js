@@ -50,7 +50,7 @@ export default {
     try {
       switch (action) {
         case 'verifyAdmin':          result = verifyAdmin(req, env); break;
-        case 'getForms':             result = await getForms(env); break;
+        case 'getForms':             result = await getForms(env, req.password); break;
         case 'getForm':              result = await getForm(env, req.slug); break;
         case 'createForm':           result = await createForm(env, req); break;
         case 'updateForm':           result = await updateForm(env, req); break;
@@ -61,7 +61,7 @@ export default {
         case 'getSubmissions':       result = await getSubmissions(env, req.slug, req.deviceId, req.offset, req.limit); break;
         case 'getManagerSubmissions':result = await getManagerSubmissions(env, req.slug, req.managerPassword, req.offset, req.limit); break;
         case 'getRecordsByRows':     result = await getRecordsByRows(env, req.slug, req.managerPassword, req.rows); break;
-        case 'searchSubmissions':    result = await searchSubmissions(env, req.slug, req.query, req.deviceId); break;
+        case 'searchSubmissions':    result = await searchSubmissions(env, req.slug, req.query, req.deviceId, req.password); break;
         case 'submitRecord':         result = await submitRecord(env, req.slug, req.values, req.deviceId); break;
         case 'updateRecord':         result = await updateRecord(env, req.slug, req.row, req.values, req.password, req.deviceId); break;
         case 'deleteRecord':         result = await deleteRecord(env, req.slug, req.row, req.password, req.deviceId); break;
@@ -143,7 +143,8 @@ function rowToForm(row) {
   };
 }
 
-async function getForms(env) {
+async function getForms(env, password) {
+  if (!password || password !== env.ADMIN_PASSWORD) return { success: false, error: 'Invalid password' };
   const { results } = await env.DB.prepare('SELECT * FROM forms ORDER BY created_at DESC').all();
   return { success: true, forms: (results || []).map(rowToForm) };
 }
@@ -432,7 +433,7 @@ async function getRecordsByRows(env, slug, managerPassword, rows) {
 // verifyAdmin() reads env directly; small helper so getManagerSubmissions reads consistently
 async function getEnvAdminPassword(env) { return env.ADMIN_PASSWORD; }
 
-async function searchSubmissions(env, slug, query, deviceId) {
+async function searchSubmissions(env, slug, query, deviceId, password) {
   if (!slug || !query) return { success: true, records: [], headers: [] };
   const { fields, publicMode } = await getFormFields(env, slug);
   const headers = fields.map(f => f.title);
@@ -443,7 +444,13 @@ async function searchSubmissions(env, slug, query, deviceId) {
   // loaded page) silently stayed scoped to "mine only" even with public
   // mode on, which is the same visibility bug as the main entries list.
   let stmt, results;
-  if (deviceId && !publicMode) {
+  // Private form: only the admin / form manager may search every entry.
+  let canSeeAll = publicMode;
+  if (!canSeeAll && password) {
+    canSeeAll = password === env.ADMIN_PASSWORD || password === (await getManagerPassword(env, slug));
+  }
+  if (!canSeeAll) {
+    if (!deviceId) return { success: true, records: [], headers };
     ({ results } = await env.DB.prepare('SELECT * FROM submissions WHERE slug=? AND device_id=? ORDER BY id DESC').bind(slug, deviceId).all());
   } else {
     ({ results } = await env.DB.prepare('SELECT * FROM submissions WHERE slug=? ORDER BY id DESC').bind(slug).all());
