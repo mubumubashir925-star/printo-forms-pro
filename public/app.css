@@ -2231,3 +2231,20 @@ body.fi-no-select{user-select:none;-webkit-user-select:none;cursor:grabbing}
 .cam-shutter{width:62px;height:62px;border-radius:50%;border:4px solid #fff;background:#fff;box-shadow:0 0 0 3px rgba(255,255,255,.25) inset,0 0 0 2px #0f1117 inset;cursor:pointer;transition:transform .1s}
 .cam-shutter:active{transform:scale(.92)}
 .cam-shutter:disabled{opacity:.4;cursor:not-allowed}
+
+/* Modal design system */
+.modal-backdrop .modal-box.dlg-modal-confirm{max-width:380px;text-align:center}
+.modal-backdrop .modal-box .dlg-modal-icon{font-size:2em;margin-bottom:12px}
+.modal-backdrop .modal-box .dlg-modal-title{font-weight:700;font-size:1em;color:#fff;margin-bottom:8px}
+.modal-backdrop .modal-box .dlg-modal-text{font-size:.84em;color:#5a6177;margin-bottom:22px;line-height:1.6}
+.modal-backdrop .modal-box .dlg-modal-actions-center{justify-content:center}
+.modal-backdrop .modal-box.dlg-modal-clear{max-width:440px;text-align:center}
+.modal-backdrop .modal-box .dlg-modal-icon-tight{font-size:2em;margin-bottom:10px}
+.modal-backdrop .modal-box .dlg-modal-title-lg{font-weight:700;font-size:1.02em;color:#fff;margin-bottom:8px}
+.modal-backdrop .modal-box .dlg-modal-note{font-size:.84em;color:#8b93a9;margin-bottom:16px;line-height:1.65}
+.modal-backdrop .modal-box .dlg-text-danger{color:#ef4444}
+.modal-backdrop .modal-box .dlg-mb-16{margin-bottom:16px}
+.modal-backdrop .modal-box.dlg-modal-final{max-width:420px;text-align:center}
+.modal-backdrop .modal-box .dlg-modal-note-tight{font-size:.84em;color:#8b93a9;margin-bottom:14px;line-height:1.65}
+.modal-backdrop .modal-box .dlg-text-strong{color:#fff}
+.modal-backdrop .modal-box .dlg-input-confirm{text-align:center;margin-bottom:16px;letter-spacing:2px}

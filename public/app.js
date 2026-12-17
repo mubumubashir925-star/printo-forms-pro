@@ -205,11 +205,11 @@ function confirm(title, msg, onYes, danger = true, yesLabel, noLabel) {
   const bd = document.createElement('div');
   bd.className = 'modal-backdrop';
   bd.innerHTML = `
-    <div class="modal-box" style="max-width:380px;text-align:center">
-      <div style="font-size:2em;margin-bottom:12px">${danger ? '[!]' : '?'}</div>
-      <div style="font-weight:700;font-size:1em;color:#fff;margin-bottom:8px">${title}</div>
-      <div style="font-size:.84em;color:#5a6177;margin-bottom:22px;line-height:1.6">${msg}</div>
-      <div class="modal-actions" style="justify-content:center">
+    <div class="modal-box dlg-modal-confirm">
+      <div class="dlg-modal-icon">${danger ? '[!]' : '?'}</div>
+      <div class="dlg-modal-title">${title}</div>
+      <div class="dlg-modal-text">${msg}</div>
+      <div class="modal-actions dlg-modal-actions-center">
         <button class="btn-a ${danger ? 'btn-danger-a' : 'btn-primary-a'}" id="cd-yes">${yesLabel || (danger ? 'Delete' : 'Confirm')}</button>
         <button class="btn-a btn-ghost-a" id="cd-no">${noLabel || 'Cancel'}</button>
       </div>
@@ -497,7 +497,7 @@ async function renderDashboard() {
   `, 'dash');
 
   try {
-    const res = await api({ action: 'getForms' });
+    const res = await api({ action: 'getForms', password: S.password });
     hideProgress();
     if (!res.success) throw new Error(res.error);
     S.forms = res.forms || [];
@@ -613,7 +613,7 @@ function renderFormCards(forms) {
             <button class="fc-icon" title="Duplicate form (create a copy of this form)" onclick="confirmDuplicateForm('${f.slug}')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg></button>
             <button class="fc-icon" title="Copy public link" onclick="copyLink('${f.slug}')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></button>
             <button class="fc-icon" title="${f.locked ? 'Unlock form' : 'Lock form'}" onclick="toggleFormLock('${f.slug}',${f.locked})"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/>${f.locked ? '<path d="M7 11V7a5 5 0 0 1 9.9-1"/>' : '<path d="M7 11V7a5 5 0 0 1 10 0v4"/>'}</svg></button>
-            <button class="fc-icon fc-danger" title="Delete form" onclick="deleteFormConfirm('${f.slug}','${f.title}')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>
+            <button class="fc-icon fc-danger" title="Delete form" onclick="deleteFormConfirm('${f.slug}')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>
           </div>
         </div>
       </div>`;
@@ -675,16 +675,16 @@ function clearFormDataFlow(slug) {
   const bd = document.createElement('div');
   bd.className = 'modal-backdrop';
   bd.innerHTML = `
-    <div class="modal-box" style="max-width:440px;text-align:center">
-      <div style="font-size:2em;margin-bottom:10px">[!]</div>
-      <div style="font-weight:700;font-size:1.02em;color:#fff;margin-bottom:8px">Clear all data of &ldquo;${title}&rdquo;?</div>
-      <div style="font-size:.84em;color:#8b93a9;margin-bottom:16px;line-height:1.65">
-        This permanently deletes <b style="color:#ef4444">all ${total.toLocaleString()} entries</b> submitted to this form.<br>
+    <div class="modal-box dlg-modal-clear">
+      <div class="dlg-modal-icon-tight">[!]</div>
+      <div class="dlg-modal-title-lg">Clear all data of &ldquo;${title}&rdquo;?</div>
+      <div class="dlg-modal-note">
+        This permanently deletes <b class="dlg-text-danger">all ${total.toLocaleString()} entries</b> submitted to this form.<br>
         The form, its fields, settings, link and passwords <b>stay</b>, so you can collect fresh data again.
         Photos already saved in Google Drive are not deleted.
       </div>
-      <button class="btn-a btn-ghost-a btn-sm-a" id="cl-csv" style="margin-bottom:16px">&#8595; Download CSV backup first</button>
-      <div class="modal-actions" style="justify-content:center">
+      <button class="btn-a btn-ghost-a btn-sm-a dlg-mb-16" id="cl-csv">&#8595; Download CSV backup first</button>
+      <div class="modal-actions dlg-modal-actions-center">
         <button class="btn-a btn-danger-a" id="cl-next">Continue</button>
         <button class="btn-a btn-ghost-a" id="cl-cancel">Cancel</button>
       </div>
@@ -700,14 +700,14 @@ function clearFormDataFinal(slug, total, title) {
   const bd = document.createElement('div');
   bd.className = 'modal-backdrop';
   bd.innerHTML = `
-    <div class="modal-box" style="max-width:420px;text-align:center">
-      <div style="font-weight:700;font-size:1.02em;color:#fff;margin-bottom:8px">Final confirmation</div>
-      <div style="font-size:.84em;color:#8b93a9;margin-bottom:14px;line-height:1.65">
-        You are about to delete <b style="color:#ef4444">${total.toLocaleString()} entries</b> from &ldquo;${title}&rdquo;.
-        <b>This cannot be undone.</b><br>Type <b style="color:#fff">CLEAR</b> to confirm.
+    <div class="modal-box dlg-modal-final">
+      <div class="dlg-modal-title-lg">Final confirmation</div>
+      <div class="dlg-modal-note-tight">
+        You are about to delete <b class="dlg-text-danger">${total.toLocaleString()} entries</b> from &ldquo;${title}&rdquo;.
+        <b>This cannot be undone.</b><br>Type <b class="dlg-text-strong">CLEAR</b> to confirm.
       </div>
-      <input class="a-input" id="cl-type" placeholder="Type CLEAR" autocomplete="off" style="text-align:center;margin-bottom:16px;letter-spacing:2px">
-      <div class="modal-actions" style="justify-content:center">
+      <input class="a-input dlg-input-confirm" id="cl-type" placeholder="Type CLEAR" autocomplete="off">
+      <div class="modal-actions dlg-modal-actions-center">
         <button class="btn-a btn-danger-a" id="cl-go" disabled style="opacity:.5">Delete all ${total.toLocaleString()} entries</button>
         <button class="btn-a btn-ghost-a" id="cl-cancel2">Cancel</button>
       </div>
@@ -735,8 +735,9 @@ function clearFormDataFinal(slug, total, title) {
   };
 }
 
-function deleteFormConfirm(slug, title) {
-  confirm(`Delete "${title}"?`, 'This removes the form definition. Submitted data is kept safe in the sheet.', async () => {
+function deleteFormConfirm(slug) {
+  const f = (S.forms || []).find(x => x.slug === slug) || {};
+  confirm(`Delete "${afEsc(f.title || slug)}"?`, 'This permanently deletes the form and all its entries. This cannot be undone.', async () => {
     showProgress('Deleting form…', 'Please wait');
     updateProgress(30, 'Removing…');
     try {
@@ -1831,7 +1832,7 @@ async function adminSearchServer(q, slug) {
   const inp = document.getElementById('resp-search');
   if (inp) inp.style.opacity = '0.5';
   try {
-    const res = await api({ action: 'searchSubmissions', slug, query: q });
+    const res = await api({ action: 'searchSubmissions', slug, query: q, password: S.password });
     if (res.success) {
       S.searchResults = res.records || [];
       S.searchActive  = true;
@@ -3795,7 +3796,7 @@ function pubEntSearch(q) {
 async function doServerSearch(q) {
   if (!q.trim()) return;
   try {
-    const res = await api({ action: 'searchSubmissions', slug: _pubSlug, query: q, deviceId: getDeviceId() });
+    const res = await api({ action: 'searchSubmissions', slug: _pubSlug, query: q, deviceId: getDeviceId(), password: sessionStorage.getItem('fbp_mgr_' + _pubSlug) || '' });
     if (res.success && res.records.length) {
       const isPublicMode = !!(window._pubFormDef && window._pubFormDef.def && window._pubFormDef.def.publicMode);
       // Merge server results into _pubEntries (avoid duplicates)
