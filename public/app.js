@@ -64,6 +64,8 @@ function route() {
     renderResponses(parts[1]);
   } else if (parts[0] === 'presets') {
     renderPresets();
+  } else if (parts[0] === 'cleanup') {
+    renderCleanup();
   } else {
     renderDashboard();
   }
@@ -76,6 +78,8 @@ function go(hash) { location.hash = hash; }
 // API
 // ════════════════════════════════════════════════════════
 async function api(payload) {
+  // Passwords must never travel in the URL (logs, history).
+  if (payload.password || payload.managerPassword) return apiPost(payload);
   const url = GAS_URL + '?data=' + encodeURIComponent(JSON.stringify(payload));
   const res  = await fetch(url, { redirect: 'follow' });
   if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -316,6 +320,9 @@ function adminShell(inner, activeNav = '') {
           <div class="a-nav-item ${activeNav==='presets'?'active':''}" onclick="go('#/presets');closeMobileSidebar()">
             <span class="icon">⚡</span> Presets
           </div>
+          <div class="a-nav-item ${activeNav==='cleanup'?'active':''}" onclick="go('#/cleanup');closeMobileSidebar()">
+            <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5"/></svg></span> Cleanup
+          </div>
         </nav>
         <div class="a-sidebar-foot">
           v1.0 · PrintoForms<br>
@@ -419,7 +426,7 @@ async function doLogin() {
       }
     } else {
       if (bar) { bar.querySelector('.lpb-fill').style.width = '100%'; bar.querySelector('.lpb-fill').style.background = '#ef4444'; setTimeout(()=>{bar.style.display='none';},500); }
-      err.textContent = 'x Incorrect password. Please try again.';
+      err.textContent = /^Too many/.test(res.error || '') ? res.error : 'x Incorrect password. Please try again.';
       err.style.display = 'block';
       btn.innerHTML = 'Access Admin Panel →'; btn.disabled = false;
       document.getElementById('l-pw').value = '';
@@ -747,6 +754,205 @@ function deleteFormConfirm(slug) {
       else toast(res.error, 'error');
     } catch (e) { hideProgress(); toast('Error: ' + e.message, 'error'); }
   });
+}
+
+// ════════════════════════════════════════════════════════
+// VIEW: CLEANUP — find unused forms and delete them in bulk
+// ════════════════════════════════════════════════════════
+const CU = { filter: 'safe', days: 90, q: '', sort: 'oldest', sel: new Set() };
+const CU_DAY = 86400000;
+
+function cuInfo(f) {
+  const now = Date.now();
+  const created = Date.parse(f.createdAt) || now;
+  const lastEntry = f.lastEntryAt ? (Date.parse(f.lastEntryAt) || 0) : 0;
+  const activity = Math.max(created, lastEntry);
+  const idleDays = Math.floor((now - activity) / CU_DAY);
+  const ageDays = Math.floor((now - created) / CU_DAY);
+  const count = f.count || 0;
+  let safe = '';
+  if (f.locked && idleDays >= CU.days) safe = 'Locked and unused for ' + idleDays + ' days';
+  else if (count === 0 && ageDays >= 7) safe = 'Empty, created ' + ageDays + ' days ago';
+  return { idleDays, ageDays, count, safe, lastEntry };
+}
+
+function cuAgo(days, hasDate) {
+  if (!hasDate) return '—';
+  if (days < 1) return 'Today';
+  if (days < 31) return days + ' d ago';
+  if (days < 365) return Math.floor(days / 30) + ' mo ago';
+  return (days / 365).toFixed(1).replace('.0', '') + ' yr ago';
+}
+
+function cuVisible() {
+  const q = CU.q.toLowerCase().trim();
+  let list = (S.forms || []).map(f => ({ f, i: cuInfo(f) }));
+  if (CU.filter === 'safe')     list = list.filter(x => x.i.safe);
+  if (CU.filter === 'locked')   list = list.filter(x => x.f.locked);
+  if (CU.filter === 'empty')    list = list.filter(x => x.i.count === 0);
+  if (CU.filter === 'inactive') list = list.filter(x => x.i.idleDays >= CU.days);
+  if (q) list = list.filter(x => x.f.title.toLowerCase().includes(q) || x.f.slug.toLowerCase().includes(q));
+  const by = {
+    oldest:  (a, b) => b.i.idleDays - a.i.idleDays,
+    entries: (a, b) => b.i.count - a.i.count,
+    fewest:  (a, b) => a.i.count - b.i.count,
+    name:    (a, b) => a.f.title.localeCompare(b.f.title),
+  }[CU.sort];
+  return list.sort(by);
+}
+
+async function renderCleanup() {
+  CU.sel = new Set();
+  document.getElementById('root').innerHTML = adminShell(`
+    <div class="a-topbar">
+      <div>
+        <div class="a-page-title">Clean<span>up</span></div>
+        <div class="a-page-sub">Find forms you no longer use and delete them in one go</div>
+      </div>
+    </div>
+    <div id="cu-body"><div class="cu-loading"><span class="spin spin-lg"></span></div></div>
+  `, 'cleanup');
+  try {
+    const res = await api({ action: 'getForms', password: S.password });
+    if (!res.success) throw new Error(res.error);
+    S.forms = res.forms || [];
+    cuRender();
+  } catch (e) {
+    document.getElementById('cu-body').innerHTML = `<div class="empty"><div class="empty-text">Failed to load: ${afEsc(e.message)}</div></div>`;
+  }
+}
+
+function cuSet(key, val) {
+  CU[key] = key === 'days' ? +val : val;
+  cuRender(key === 'q');
+}
+
+function cuRender(keepFocus) {
+  const body = document.getElementById('cu-body');
+  if (!body) return;
+  const all = S.forms || [];
+  const safeCount = all.filter(f => cuInfo(f).safe).length;
+  const safeEntries = all.filter(f => cuInfo(f).safe).reduce((s, f) => s + (f.count || 0), 0);
+  const list = cuVisible();
+  const visibleSlugs = list.map(x => x.f.slug);
+  const allOn = visibleSlugs.length && visibleSlugs.every(s => CU.sel.has(s));
+  const pill = (id, label, n) => `<button class="cu-pill ${CU.filter === id ? 'on' : ''}" onclick="cuSet('filter','${id}')">${label}${n != null ? ` <b>${n}</b>` : ''}</button>`;
+
+  body.innerHTML = `
+    <div class="cu-hint">
+      <div class="cu-hint-ico">✓</div>
+      <div><b>${safeCount}</b> form${safeCount === 1 ? '' : 's'} look safe to delete
+        <span class="cu-dim">(${safeEntries.toLocaleString()} entries in total)</span><br>
+        <span class="cu-dim">Safe = locked and unused for ${CU.days}+ days, or empty for 7+ days. Always check before deleting.</span></div>
+    </div>
+    <div class="cu-toolbar">
+      <input class="a-search cu-search" id="cu-q" placeholder="Search by name or slug…" value="${afEsc(CU.q)}" oninput="cuSet('q',this.value)">
+      <label class="cu-sel">Unused for
+        <select class="a-search" onchange="cuSet('days',this.value)">
+          ${[30, 60, 90, 180, 365].map(d => `<option value="${d}" ${d === CU.days ? 'selected' : ''}>${d}+ days</option>`).join('')}
+        </select>
+      </label>
+      <label class="cu-sel">Sort
+        <select class="a-search" onchange="cuSet('sort',this.value)">
+          <option value="oldest" ${CU.sort === 'oldest' ? 'selected' : ''}>Longest unused</option>
+          <option value="entries" ${CU.sort === 'entries' ? 'selected' : ''}>Most entries</option>
+          <option value="fewest" ${CU.sort === 'fewest' ? 'selected' : ''}>Fewest entries</option>
+          <option value="name" ${CU.sort === 'name' ? 'selected' : ''}>Name A–Z</option>
+        </select>
+      </label>
+    </div>
+    <div class="cu-pills">
+      ${pill('safe', 'Safe to delete', safeCount)}
+      ${pill('inactive', 'Unused ' + CU.days + '+ days', all.filter(f => cuInfo(f).idleDays >= CU.days).length)}
+      ${pill('locked', 'Locked', all.filter(f => f.locked).length)}
+      ${pill('empty', 'Empty', all.filter(f => !(f.count > 0)).length)}
+      ${pill('all', 'All forms', all.length)}
+    </div>
+    <div class="cu-list">
+      <div class="cu-head">
+        <label class="cu-check"><input type="checkbox" ${allOn ? 'checked' : ''} onchange="cuToggleAll(this.checked)"><span>Select all ${list.length}</span></label>
+        <span class="cu-col">Entries</span><span class="cu-col">Last entry</span><span class="cu-col">Created</span>
+      </div>
+      ${list.length ? list.map(({ f, i }) => `
+        <div class="cu-row ${CU.sel.has(f.slug) ? 'sel' : ''}" onclick="cuToggle('${f.slug}')">
+          <label class="cu-check" onclick="event.stopPropagation()"><input type="checkbox" ${CU.sel.has(f.slug) ? 'checked' : ''} onchange="cuToggle('${f.slug}')"></label>
+          <div class="cu-main">
+            <div class="cu-title">${afEsc(f.title)}</div>
+            <div class="cu-meta">
+              <span class="cu-slug">/${afEsc(f.slug)}</span>
+              <span class="cu-badge ${f.locked ? 'lock' : 'open'}">${f.locked ? 'Locked' : 'Active'}</span>
+              ${i.safe ? `<span class="cu-badge safe" title="${afEsc(i.safe)}">Safe to delete</span>` : (i.count > 0 ? '<span class="cu-badge warn">Has entries</span>' : '')}
+            </div>
+            ${i.safe ? `<div class="cu-why">${afEsc(i.safe)}</div>` : ''}
+          </div>
+          <div class="cu-col"><span class="cu-lbl">Entries</span>${i.count.toLocaleString()}</div>
+          <div class="cu-col"><span class="cu-lbl">Last entry</span>${cuAgo(Math.floor((Date.now() - i.lastEntry) / CU_DAY), !!i.lastEntry)}</div>
+          <div class="cu-col"><span class="cu-lbl">Created</span>${cuAgo(i.ageDays, true)}</div>
+        </div>`).join('') : `<div class="empty"><div class="empty-text">${CU.filter === 'safe' ? 'Nothing looks safe to delete right now.' : 'No forms match.'}</div></div>`}
+    </div>
+    ${cuBar()}`;
+  if (keepFocus) { const el = document.getElementById('cu-q'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }
+}
+
+function cuBar() {
+  const n = CU.sel.size;
+  if (!n) return '';
+  const entries = (S.forms || []).filter(f => CU.sel.has(f.slug)).reduce((s, f) => s + (f.count || 0), 0);
+  return `<div class="cu-bar">
+    <div><b>${n}</b> selected <span class="cu-dim">· ${entries.toLocaleString()} entries</span></div>
+    <div class="cu-bar-btns">
+      <button class="btn-a btn-ghost-a" onclick="cuClear()">Clear</button>
+      <button class="btn-a btn-danger-a" onclick="cuDeleteSelected()">Delete ${n}</button>
+    </div>
+  </div>`;
+}
+
+function cuToggle(slug) { CU.sel.has(slug) ? CU.sel.delete(slug) : CU.sel.add(slug); cuRender(); }
+function cuToggleAll(on) { cuVisible().forEach(x => on ? CU.sel.add(x.f.slug) : CU.sel.delete(x.f.slug)); cuRender(); }
+function cuClear() { CU.sel.clear(); cuRender(); }
+
+function cuDeleteSelected() {
+  const forms = (S.forms || []).filter(f => CU.sel.has(f.slug));
+  if (!forms.length) return;
+  const entries = forms.reduce((s, f) => s + (f.count || 0), 0);
+  const withData = forms.filter(f => f.count > 0).length;
+  const bd = document.createElement('div');
+  bd.className = 'modal-backdrop';
+  bd.innerHTML = `
+    <div class="modal-box dlg-modal-final">
+      <div class="dlg-modal-icon-tight">[!]</div>
+      <div class="dlg-modal-title-lg">Delete ${forms.length} form${forms.length === 1 ? '' : 's'}?</div>
+      <div class="dlg-modal-note">This permanently deletes the forms and <b class="dlg-text-danger">${entries.toLocaleString()} entries</b>${withData ? ` (${withData} form${withData === 1 ? ' has' : 's have'} data)` : ''}. It cannot be undone.</div>
+      <div class="cu-names">${forms.slice(0, 8).map(f => afEsc(f.title)).join('<br>')}${forms.length > 8 ? `<br>…and ${forms.length - 8} more` : ''}</div>
+      <div class="dlg-modal-note-tight">Type <b class="dlg-text-strong">DELETE</b> to confirm</div>
+      <input class="a-search dlg-input-confirm" id="cu-confirm" autocomplete="off" placeholder="DELETE">
+      <div class="modal-actions dlg-modal-actions-center">
+        <button class="btn-a btn-danger-a" id="cu-yes" disabled>Delete ${forms.length}</button>
+        <button class="btn-a btn-ghost-a" id="cu-no">Cancel</button>
+      </div>
+    </div>`;
+  document.body.appendChild(bd);
+  const inp = bd.querySelector('#cu-confirm'), yes = bd.querySelector('#cu-yes');
+  inp.oninput = () => { yes.disabled = inp.value.trim() !== 'DELETE'; };
+  inp.focus();
+  bd.querySelector('#cu-no').onclick = () => bd.remove();
+  bd.onclick = e => { if (e.target === bd) bd.remove(); };
+  yes.onclick = () => { bd.remove(); cuRunDelete(forms.map(f => f.slug)); };
+}
+
+async function cuRunDelete(slugs) {
+  let done = 0; const failed = [];
+  showProgress('Deleting forms…', '0 / ' + slugs.length);
+  for (const slug of slugs) {
+    try {
+      const res = await api({ action: 'deleteForm', slug, password: S.password });
+      if (res.success) done++; else failed.push(slug);
+    } catch (e) { failed.push(slug); }
+    updateProgress(Math.round((done + failed.length) / slugs.length * 100), (done + failed.length) + ' / ' + slugs.length);
+  }
+  hideProgress();
+  toast(failed.length ? `${done} deleted, ${failed.length} failed` : `${done} form${done === 1 ? '' : 's'} deleted`, failed.length ? 'error' : 'success');
+  renderCleanup();
 }
 
 // ════════════════════════════════════════════════════════

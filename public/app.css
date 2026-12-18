@@ -2248,3 +2248,54 @@ body.fi-no-select{user-select:none;-webkit-user-select:none;cursor:grabbing}
 .modal-backdrop .modal-box .dlg-modal-note-tight{font-size:.84em;color:#8b93a9;margin-bottom:14px;line-height:1.65}
 .modal-backdrop .modal-box .dlg-text-strong{color:#fff}
 .modal-backdrop .modal-box .dlg-input-confirm{text-align:center;margin-bottom:16px;letter-spacing:2px}
+
+/* Cleanup page */
+.cu-loading{text-align:center;padding:60px}
+.cu-hint{display:flex;gap:12px;align-items:center;padding:14px 16px;margin-bottom:14px;border-radius:12px;background:rgba(34,197,94,.08);border:1px solid rgba(34,197,94,.22);font-size:.9em;line-height:1.5}
+.cu-hint-ico{width:30px;height:30px;border-radius:50%;background:rgba(34,197,94,.18);color:#22c55e;display:flex;align-items:center;justify-content:center;font-weight:800;flex-shrink:0}
+.cu-dim{color:var(--p-muted);font-size:.92em}
+.cu-toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px}
+.cu-search{flex:1;min-width:200px;max-width:380px}
+.cu-sel{display:flex;flex-direction:column;gap:4px;font-size:.72em;font-weight:700;letter-spacing:.4px;text-transform:uppercase;color:var(--p-muted)}
+.cu-sel select{text-transform:none;letter-spacing:0;font-weight:500;font-size:1.25em;padding:9px 10px}
+.cu-pills{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+.cu-pill{padding:7px 14px;border-radius:20px;font-size:.82em;font-weight:600;background:var(--p-surface);color:var(--p-muted);border:1px solid var(--p-border);cursor:pointer;transition:all .15s}
+.cu-pill b{margin-left:3px;opacity:.8}
+.cu-pill:hover{color:var(--p-text);border-color:var(--p-border2)}
+.cu-pill.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.cu-list{background:var(--p-surface);border:1px solid var(--p-border);border-radius:14px;overflow:hidden;box-shadow:var(--p-shadow);margin-bottom:90px}
+.cu-head,.cu-row{display:grid;grid-template-columns:34px minmax(0,1fr) 80px 96px 96px;gap:10px;align-items:center;padding:12px 16px}
+.cu-head{background:var(--p-surface2);font-size:.74em;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:var(--p-muted)}
+.cu-head .cu-check{grid-column:1 / 3}
+.cu-row{border-top:1px solid var(--p-border);cursor:pointer;transition:background .12s}
+.cu-row:hover{background:var(--p-hover)}
+.cu-row.sel{background:rgba(240,68,0,.07)}
+.cu-check{display:flex;align-items:center;gap:10px;cursor:pointer;text-transform:none;letter-spacing:0}
+.cu-check input{width:17px;height:17px;accent-color:var(--acc);cursor:pointer}
+.cu-title{font-weight:700;color:var(--p-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cu-meta{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:4px}
+.cu-slug{font-family:'JetBrains Mono',monospace;font-size:.74em;color:var(--p-muted)}
+.cu-why{font-size:.76em;color:#16a34a;margin-top:4px}
+.cu-badge{padding:2px 8px;border-radius:20px;font-size:.68em;font-weight:700}
+.cu-badge.lock{background:rgba(245,158,11,.14);color:#d97706}
+.cu-badge.open{background:rgba(59,130,246,.12);color:#3b82f6}
+.cu-badge.safe{background:rgba(34,197,94,.15);color:#16a34a}
+.cu-badge.warn{background:rgba(239,68,68,.12);color:#ef4444}
+.cu-col{font-size:.86em;color:var(--p-text)}
+.cu-head .cu-col{color:var(--p-muted);font-size:1em}
+.cu-lbl{display:none}
+.cu-bar{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:60;width:min(560px,calc(100% - 24px));display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 14px 12px 18px;border-radius:14px;background:#171a26;color:#fff;box-shadow:0 12px 40px rgba(0,0,0,.4);border:1px solid rgba(255,255,255,.1);animation:cuUp .18s ease-out}
+.cu-bar .cu-dim{color:#9aa3b8}
+.cu-bar-btns{display:flex;gap:8px}
+.cu-bar .btn-a{padding:9px 16px}
+@keyframes cuUp{from{opacity:0;transform:translate(-50%,10px)}to{opacity:1;transform:translate(-50%,0)}}
+.cu-names{max-height:110px;overflow:auto;font-size:.8em;color:#8b93a9;line-height:1.6;margin:0 0 14px;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.04);text-align:left}
+@media (max-width:720px){
+  .cu-head .cu-col{display:none}
+  .cu-head,.cu-row{grid-template-columns:30px minmax(0,1fr)}
+  .cu-row .cu-col{grid-column:2;display:inline-block;font-size:.8em;color:var(--p-muted);margin-right:12px}
+  .cu-row .cu-col:nth-of-type(n){display:inline-block}
+  .cu-lbl{display:inline;margin-right:4px;opacity:.7}
+  .cu-lbl::after{content:":"}
+  .cu-title{white-space:normal}
+}
