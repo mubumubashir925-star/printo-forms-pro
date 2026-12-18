@@ -48,6 +48,12 @@ export default {
     const action = req.action || '';
     let result;
     try {
+      const secret = credentialOf(action, req);
+      if (secret) {
+        if (request.method !== 'POST') return jsonOut({ success: false, error: 'Password requests must use POST' });
+        const denied = await guardPassword(request, env, req.slug, secret);
+        if (denied) return jsonOut({ success: false, error: denied });
+      }
       switch (action) {
         case 'verifyAdmin':          result = verifyAdmin(req, env); break;
         case 'getForms':             result = await getForms(env, req.password); break;
@@ -86,6 +92,37 @@ export default {
 // ─────────────────────────────────────────────────────────
 // AUTH
 // ─────────────────────────────────────────────────────────
+// createForm/updateForm carry a NEW managerPassword as data, not as a login.
+function credentialOf(action, req) {
+  const managerLogin = action === 'getManagerSubmissions' || action === 'getRecordsByRows';
+  return String((managerLogin ? req.managerPassword : req.password) || '');
+}
+
+const MAX_FAILS = 10;
+const BLOCK_MS = 15 * 60 * 1000;
+
+// Returns '' when the password is right, otherwise the error to send.
+// The attempt is recorded BEFORE checking, so parallel guesses also count.
+async function guardPassword(request, env, slug, secret) {
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const now = Date.now();
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS auth_fails (id INTEGER PRIMARY KEY AUTOINCREMENT, ip TEXT NOT NULL, at INTEGER NOT NULL)').run();
+  await env.DB.prepare('DELETE FROM auth_fails WHERE at < ?').bind(now - BLOCK_MS).run();
+  const added = await env.DB.prepare('INSERT INTO auth_fails (ip, at) VALUES (?, ?)').bind(ip, now).run();
+  const id = added.meta.last_row_id;
+  const forget = () => env.DB.prepare('DELETE FROM auth_fails WHERE id = ?').bind(id).run();
+
+  const { n } = await env.DB.prepare('SELECT COUNT(*) AS n FROM auth_fails WHERE ip = ?').bind(ip).first();
+  if (n > MAX_FAILS) {
+    await forget();
+    return 'Too many wrong passwords. Try again after 15 minutes.';
+  }
+  const ok = secret === env.ADMIN_PASSWORD || (!!slug && secret === await getManagerPassword(env, slug));
+  if (!ok) return 'WRONG_PASSWORD';
+  await forget();
+  return '';
+}
+
 function verifyAdmin(req, env) {
   return { success: req.password === env.ADMIN_PASSWORD };
 }
@@ -146,7 +183,11 @@ function rowToForm(row) {
 async function getForms(env, password) {
   if (!password || password !== env.ADMIN_PASSWORD) return { success: false, error: 'Invalid password' };
   const { results } = await env.DB.prepare('SELECT * FROM forms ORDER BY created_at DESC').all();
-  return { success: true, forms: (results || []).map(rowToForm) };
+  const last = await env.DB.prepare('SELECT slug, MAX(created_at) AS last_at FROM submissions GROUP BY slug').all();
+  const lastBySlug = {};
+  for (const r of (last.results || [])) lastBySlug[r.slug] = r.last_at;
+  const forms = (results || []).map(rowToForm).map(f => ({ ...f, lastEntryAt: lastBySlug[f.slug] || '' }));
+  return { success: true, forms };
 }
 
 async function getForm(env, slug) {
