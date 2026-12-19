@@ -1,3 +1,17 @@
+// Modals/popups must not close when a text-selection drag starts inside them and the
+// mouse is released on the backdrop (browsers then fire `click` on the backdrop).
+(function () {
+  let downTarget = null;
+  document.addEventListener('mousedown', e => { downTarget = e.target; }, true);
+  document.addEventListener('click', e => {
+    const d = downTarget; downTarget = null;
+    if (d && d !== e.target && e.target.contains && e.target.contains(d) &&
+        !(e.target.closest && e.target.closest('button,a,label,select,summary,[role="button"]'))) {
+      e.stopImmediatePropagation();
+    }
+  }, true);
+})();
+
 // ════════════════════════════════════════════════════════
 // ██████  CONFIG — Edit this before deploying
 // ════════════════════════════════════════════════════════
@@ -1751,7 +1765,7 @@ function renderFieldsList() {
             <select class="field-type-select" onchange="updateField(${i},'type',this.value)">
               ${typeOpts}
             </select>
-            ${f.type === 'unique_id' ? '' : `<button type="button" class="fi-reqbtn ${f.required ? 'on' : ''}" aria-pressed="${f.required ? 'true' : 'false'}"
+            ${f.type === 'unique_id' ? '<span style="width:30px;height:30px;flex-shrink:0" aria-hidden="true"></span>' : `<button type="button" class="fi-reqbtn ${f.required ? 'on' : ''}" aria-pressed="${f.required ? 'true' : 'false'}"
               title="${f.required ? 'Required — click to make optional' : 'Optional — click to make required'}" onclick="toggleRequired(${i},this)">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 3.5v17M4.6 7.75l14.8 8.5M19.4 7.75L4.6 16.25"/></svg>
             </button>`}
@@ -2305,24 +2319,27 @@ function renderResponseCards(slug) {
     const photo  = photoIdx >= 0 ? r.answers[photoIdx] || '' : '';
     const src    = photo ? getDriveThumb(photo) : '';
 
-    const photoCompact  = src
+    let photoCompact  = src
       ? `<div class="pec-compact-photo"><img src="${src}" alt="" onerror="this.parentNode.classList.add('pec-no-photo');this.remove()"></div>`
       : `<div class="pec-compact-photo pec-no-photo"></div>`;
-    const photoExpanded = src
+    let photoExpanded = src
       ? `<div class="pec-exp-photo"><img src="${src}" alt="" onerror="this.parentNode.classList.add('pec-no-photo');this.remove()"></div>`
       : `<div class="pec-exp-photo pec-no-photo"></div>`;
 
+    if (photoIdx < 0) { photoCompact = ''; photoExpanded = ''; }   // form has no photo field → no photo box
     const textFields  = fields.map((f,i) => ({f,i})).filter(({i}) => i !== photoIdx);
-    const nameField   = textFields[0];
+    const isUidF      = f => (f.type || '').toUpperCase().includes('UNIQUE_ID');
+    const nameFields  = textFields.filter(({f}) => !isUidF(f));   // Unique ID is never the card title
+    const nameField   = nameFields[0];
     const compactName = nameField ? (r.answers[nameField.i] || '—') : '—';
-    const compactSub  = textFields.slice(1,3).map(({f,i}) => {
+    const compactSub  = nameFields.slice(1,3).map(({f,i}) => {
       let v = r.answers[i] || '';
       if (f.type && f.type.includes('DATE')) v = normalizeDate(v);
       return v;
     }).filter(Boolean).join(' · ');
 
     const filledTextFields = textFields.filter(({f,i}) => !!(r.answers[i] || '').trim());
-    const emptyTextFields  = textFields.filter(({f,i}) => !(r.answers[i] || '').trim());
+    const emptyTextFields  = textFields.filter(({f,i}) => !(r.answers[i] || '').trim() && !(f.type || '').toUpperCase().includes('UNIQUE_ID'));
 
     const gridCells = filledTextFields.map(({f,i}) => {
       let v = r.answers[i] || '';
@@ -4482,17 +4499,20 @@ function buildPubEntryCardHTML(r) {
   }
 
   const src = photoSrc();
-  const photoCompact = src
+  let photoCompact = src
     ? `<div class="pec-compact-photo"><img src="${src}" alt="" onerror="this.parentNode.classList.add('pec-no-photo');this.remove()"></div>`
     : `<div class="pec-compact-photo pec-no-photo"></div>`;
-  const photoExpanded = src
+  let photoExpanded = src
     ? `<div class="pec-exp-photo"><img src="${src}" alt="" onerror="this.parentNode.classList.add('pec-no-photo');this.remove()"></div>`
     : `<div class="pec-exp-photo pec-no-photo"></div>`;
 
+  if (photoIdx < 0) { photoCompact = ''; photoExpanded = ''; }   // form has no photo field → no photo box
+
   // ── Key fields for compact view ───────────────────────
-  const nameField  = textFields[0];
+  const nameFields = textFields.filter(({f}) => !(f.type || '').toUpperCase().includes('UNIQUE_ID'));   // Unique ID is never the card title
+  const nameField  = nameFields[0];
   const compactName = nameField ? (r.answers[nameField.i] || '—') : '—';
-  const subFields  = textFields.slice(1, 3);
+  const subFields  = nameFields.slice(1, 3);
   const compactSub = subFields.map(({f,i}) => {
     let v = r.answers[i] || '';
     if (f.type && f.type.includes('DATE')) v = normDatePub(v);
@@ -4505,7 +4525,7 @@ function buildPubEntryCardHTML(r) {
 
   // ── Expanded 2-col grid (filled fields only) + compact not-filled note ──
   const filledTextFields = textFields.filter(({f,i}) => !!(r.answers[i] || '').trim());
-  const emptyTextFields  = textFields.filter(({f,i}) => !(r.answers[i] || '').trim());
+  const emptyTextFields  = textFields.filter(({f,i}) => !(r.answers[i] || '').trim() && !(f.type || '').toUpperCase().includes('UNIQUE_ID'));
 
   const gridCells = filledTextFields.map(({f,i}) => {
     let v = r.answers[i] || '';
@@ -4878,7 +4898,7 @@ async function pubSaveEdit(row) {
       // Collect current edit field values
       const compareIdxs = _pubFields
         .map((f,i) => ({f,i}))
-        .filter(({f}) => !f.type.includes('FILE_UPLOAD') && !f.type.includes('CHECKBOX'));
+        .filter(({f}) => !f.type.includes('FILE_UPLOAD') && !f.type.includes('CHECKBOX') && !f.type.includes('UNIQUE_ID'));
       const curVals = compareIdxs.map(({f,i}) => {
         const el = document.getElementById('pef-' + i);
         return pubNormForCompare(el ? el.value : '', f.type);
@@ -4890,6 +4910,7 @@ async function pubSaveEdit(row) {
       );
       if (dupMatches.length > 0) {
         const action = await showPubDupModal(dupMatches, _pubFields);
+        if (action === 'cancel') return;   // stay in the edit window
         if (action === 'edit') {
           // Close current edit and open the duplicate entry instead
           document.querySelector('.pub-edit-backdrop')?.remove();
@@ -5646,13 +5667,15 @@ function showVerifyCard(fields, slug) {
     const today   = new Date().toLocaleDateString('en-GB').split('/').reverse().join('-'); // YYYY-MM-DD
 
     // ── Collect values from DOM ──────────────────────────
-    let photoHtml  = `<div class="vc-photo pec-no-photo"></div>`;
+    const hasPhotoField = fields.some(f => (f.type || '').toUpperCase().includes('FILE_UPLOAD'));
+    let photoHtml  = hasPhotoField ? `<div class="vc-photo pec-no-photo"></div>` : '';
     let heroName   = '';
     let heroSet    = false;
     const cells    = [];
 
     fields.forEach((f, i) => {
       const ft  = (f.type || '').toUpperCase();
+      if (ft.includes('UNIQUE_ID')) return;   // allotted later by the admin — nothing to review
       let display = '';
       let isPhoto = false;
 
@@ -5830,6 +5853,7 @@ async function submitPublicForm(slug) {
       if (submitBtn0) { submitBtn0.disabled = false; submitBtn0.innerHTML = 'Submit'; }
 
       const action = await showPubDupModal(dupMatches, fields);
+      if (action === 'cancel') return;   // back to the form, nothing submitted (button already re-enabled)
       if (action === 'edit') {
         pubSwitchTab('entries');
         setTimeout(() => pubEditEntry(dupMatches[0].row), 300);
@@ -6156,7 +6180,7 @@ async function pubFindDuplicateMatches(fields) {
 function showPubDupModal(matches, fields) {
   return new Promise(resolve => {
     const photoIdx = fields.findIndex(f => f.type && f.type.includes('FILE_UPLOAD'));
-    const textFields = fields.map((f,i)=>({f,i})).filter(({f})=>!f.type.includes('FILE_UPLOAD'));
+    const textFields = fields.map((f,i)=>({f,i})).filter(({f})=>!f.type.includes('FILE_UPLOAD') && !f.type.includes('UNIQUE_ID'));
 
     // Build card HTML for each matching existing entry
     const cardsHtml = matches.map(r => {
@@ -6192,6 +6216,9 @@ function showPubDupModal(matches, fields) {
         ${matches.some(m=>!m.isOwn) ? `<div style="font-size:.76em;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:8px 10px;margin-bottom:14px">Note: some matches were submitted by other devices and can only be edited by an admin.</div>` : ''}
         <div style="margin-bottom:20px">${cardsHtml}</div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end">
+          <button id="pub-dup-cancel" style="padding:11px 20px;border-radius:10px;font-size:.88em;font-weight:700;border:none;background:transparent;color:#6b7280;cursor:pointer;font-family:Plus Jakarta Sans,sans-serif;margin-right:auto">
+            Cancel
+          </button>
           ${matches.some(m=>m.isOwn) ? `<button id="pub-dup-edit" style="padding:11px 20px;border-radius:10px;font-size:.88em;font-weight:700;border:1.5px solid #e5e7eb;background:#fff;color:#374151;cursor:pointer;font-family:Plus Jakarta Sans,sans-serif">
             Edit Existing
           </button>` : ''}
@@ -6205,7 +6232,8 @@ function showPubDupModal(matches, fields) {
     const editBtn = bd.querySelector('#pub-dup-edit');
     if (editBtn) editBtn.onclick = () => { bd.remove(); resolve('edit'); };
     bd.querySelector('#pub-dup-proceed').onclick = () => { bd.remove(); resolve('submit'); };
-    bd.onclick = e => { if (e.target === bd) { bd.remove(); resolve('edit'); } };
+    bd.querySelector('#pub-dup-cancel').onclick  = () => { bd.remove(); resolve('cancel'); };
+    bd.onclick = e => { if (e.target === bd) { bd.remove(); resolve('cancel'); } };   // outside click = Cancel, never opens/changes anything
   });
 }
 

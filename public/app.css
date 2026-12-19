@@ -2335,3 +2335,11 @@ body.fi-no-select{user-select:none;-webkit-user-select:none;cursor:grabbing}
 .allot-box .allot-title{font-family:inherit;color:#fff}
 .allot-box .a-search{background-image:none;padding-left:12px}
 .allot-box b{color:#fff}
+
+/* ── Modern "no photo" placeholder (outline user icon, replaces the old filled silhouette) ── */
+.pec-no-photo,.admin-wrap .pec-no-photo,.admin-wrap[data-theme="light"] .pec-no-photo,.form-page[data-theme="dark"] .pec-no-photo{background-image:none !important;position:relative;--ph-ic:#a3acba}
+.pec-no-photo{background-color:#eef1f6}
+.pec-no-photo::after{content:'';position:absolute;left:50%;top:50%;width:46%;aspect-ratio:1/1;transform:translate(-50%,-50%);background:var(--ph-ic);-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='8' r='4.2'/%3E%3Cpath d='M4 21c0-4.2 3.6-7 8-7s8 2.8 8 7'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='8' r='4.2'/%3E%3Cpath d='M4 21c0-4.2 3.6-7 8-7s8 2.8 8 7'/%3E%3C/svg%3E") center/contain no-repeat}
+.form-page[data-theme="dark"] .pec-no-photo{background-color:#1e2535;--ph-ic:#556079}
+.admin-wrap .pec-no-photo{background-color:#2a3040;--ph-ic:#5d687f}
+.admin-wrap[data-theme="light"] .pec-no-photo{background-color:#e6e9ef;--ph-ic:#a3acba}
