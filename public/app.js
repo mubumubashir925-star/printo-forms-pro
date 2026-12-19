@@ -98,8 +98,11 @@ async function api(payload) {
   const res  = await fetch(url, { redirect: 'follow' });
   if (!res.ok) throw new Error('HTTP ' + res.status);
   const text = await res.text();
-  try { return JSON.parse(text); }
+  let j;
+  try { j = JSON.parse(text); }
   catch (e) { throw new Error('Invalid JSON: ' + text.slice(0, 120)); }
+  if (j && j.error === 'SESSION_EXPIRED') sessionExpired();
+  return j;
 }
 
 // POST API — for large payloads (file uploads, etc.)
@@ -113,8 +116,24 @@ async function apiPost(payload) {
   });
   if (!res.ok) throw new Error('HTTP ' + res.status);
   const text = await res.text();
-  try { return JSON.parse(text); }
+  let j;
+  try { j = JSON.parse(text); }
   catch (e) { throw new Error('Invalid JSON: ' + text.slice(0, 120)); }
+  if (j && j.error === 'SESSION_EXPIRED') sessionExpired();
+  return j;
+}
+
+// Admin login timed out (or credentials were changed from another browser): back to the login page
+let _expiredShown = false;
+function sessionExpired() {
+  if (!S.session || _expiredShown) return;
+  _expiredShown = true;
+  S.session = false; S.password = '';
+  sessionStorage.removeItem('fbp_auth');
+  sessionStorage.removeItem('fbp_pw');
+  toast('Session expired — please sign in again', 'error');
+  setTimeout(() => { _expiredShown = false; }, 3000);
+  if (location.hash === '#/admin') route(); else go('#/admin');
 }
 
 // ════════════════════════════════════════════════════════
@@ -337,6 +356,9 @@ function adminShell(inner, activeNav = '') {
           <div class="a-nav-item ${activeNav==='cleanup'?'active':''}" onclick="go('#/cleanup');closeMobileSidebar()">
             <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5"/></svg></span> Cleanup
           </div>
+          <div class="a-nav-item" onclick="openAccountSettings();closeMobileSidebar()">
+            <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg></span> Account
+          </div>
         </nav>
         <div class="a-sidebar-foot">
           v1.0 · PrintoForms<br>
@@ -353,6 +375,7 @@ function adminShell(inner, activeNav = '') {
 }
 
 function logout() {
+  if (S.password) apiPost({ action: 'adminLogout', password: S.password }).catch(() => {});
   S.session = false; S.password = '';
   sessionStorage.removeItem('fbp_auth');
   sessionStorage.removeItem('fbp_pw');
@@ -372,10 +395,14 @@ function renderLogin() {
           <div class="login-title">Welcome back</div>
           <div class="login-sub">Admin access required</div>
           <div id="login-err" style="display:none" class="login-error"></div>
+          <div class="a-input-wrap" style="margin-bottom:14px">
+            <label class="a-label" style="font-size:.8em;margin-bottom:6px;display:block">Username</label>
+            <input class="a-input" type="text" id="l-user" placeholder="Enter username…" autocomplete="username" autocapitalize="off" spellcheck="false">
+          </div>
           <div class="a-input-wrap" style="margin-bottom:16px">
             <label class="a-label" style="font-size:.8em;margin-bottom:6px;display:block">Password</label>
             <div style="position:relative">
-              <input class="a-input" type="password" id="l-pw" placeholder="Enter admin password…" autocomplete="current-password" style="padding-right:40px">
+              <input class="a-input" type="password" id="l-pw" placeholder="Enter password…" autocomplete="current-password" style="padding-right:40px">
               <button onclick="const i=document.getElementById('l-pw');i.type=i.type==='password'?'text':'password'" style="position:absolute;right:10px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;color:#5a6177;display:flex;align-items:center;padding:4px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;flex-shrink:0" ><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
             </div>
           </div>
@@ -404,15 +431,45 @@ function renderLogin() {
     </div>
   </div>`;
   document.getElementById('l-pw').addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
-  setTimeout(() => document.getElementById('l-pw')?.focus(), 50);
+  document.getElementById('l-user').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('l-pw').focus(); });
+  setTimeout(() => document.getElementById('l-user')?.focus(), 50);
+}
+
+let _loginLockTimer = null;
+// Too many wrong tries: lock the form and count down the seconds
+function lockLogin(secs) {
+  const btn = document.getElementById('l-btn'), err = document.getElementById('login-err');
+  const u = document.getElementById('l-user'), p = document.getElementById('l-pw');
+  if (!btn || !err) return;
+  clearInterval(_loginLockTimer);
+  const label = 'Sign in to Admin Panel';
+  const tick = () => {
+    if (secs <= 0) {
+      clearInterval(_loginLockTimer); _loginLockTimer = null;
+      btn.disabled = false; btn.innerHTML = label; err.style.display = 'none';
+      if (u) u.disabled = false; if (p) p.disabled = false;
+      if (u) u.focus();
+      return;
+    }
+    err.textContent = 'Too many wrong attempts. Try again in ' + secs + 's.';
+    err.style.display = 'block';
+    btn.disabled = true; btn.textContent = 'Locked (' + secs + 's)';
+    if (u) u.disabled = true; if (p) p.disabled = true;
+    secs--;
+  };
+  tick();
+  _loginLockTimer = setInterval(tick, 1000);
 }
 
 async function doLogin() {
-  const pw  = document.getElementById('l-pw').value.trim();
-  const btn = document.getElementById('l-btn');
-  const err = document.getElementById('login-err');
-  const bar = document.getElementById('login-progress-bar');
-  if (!pw) { document.getElementById('l-pw').focus(); return; }
+  const user = document.getElementById('l-user').value.trim();
+  const pw   = document.getElementById('l-pw').value;
+  const btn  = document.getElementById('l-btn');
+  const err  = document.getElementById('login-err');
+  const bar  = document.getElementById('login-progress-bar');
+  if (_loginLockTimer) return;
+  if (!user) { document.getElementById('l-user').focus(); return; }
+  if (!pw)   { document.getElementById('l-pw').focus(); return; }
   err.style.display = 'none';
   btn.innerHTML = '<span class="spin"></span> Verifying…';
   btn.disabled = true;
@@ -425,12 +482,13 @@ async function doLogin() {
     setTimeout(() => { bar.querySelector('.lpb-fill').style.width = '88%'; }, 1400);
   }
   try {
-    const res = await api({ action: 'verifyAdmin', password: pw });
+    const res = await apiPost({ action: 'adminLogin', username: user, password: pw });
     if (res.success) {
       if (bar) { bar.querySelector('.lpb-fill').style.width = '100%'; bar.querySelector('.lpb-fill').style.background = '#22c55e'; }
-      S.session = true; S.password = pw;
+      // From here on the session token is what travels as "password" on every admin request
+      S.session = true; S.password = res.token;
       sessionStorage.setItem('fbp_auth', '1');
-      sessionStorage.setItem('fbp_pw', pw);
+      sessionStorage.setItem('fbp_pw', res.token);
       // Force route even if hash is already #/admin (mobile hashchange bug)
       if (location.hash === '#/admin' || location.hash === '' || location.hash === '#') {
         location.hash = '#/admin';
@@ -440,18 +498,80 @@ async function doLogin() {
       }
     } else {
       if (bar) { bar.querySelector('.lpb-fill').style.width = '100%'; bar.querySelector('.lpb-fill').style.background = '#ef4444'; setTimeout(()=>{bar.style.display='none';},500); }
-      err.textContent = /^Too many/.test(res.error || '') ? res.error : 'x Incorrect password. Please try again.';
-      err.style.display = 'block';
-      btn.innerHTML = 'Access Admin Panel →'; btn.disabled = false;
       document.getElementById('l-pw').value = '';
-      document.getElementById('l-pw').focus();
+      btn.innerHTML = 'Sign in to Admin Panel'; btn.disabled = false;
+      if (res.error === 'TOO_MANY_ATTEMPTS') {
+        lockLogin(res.retryAfter || 60);
+      } else {
+        const left = res.attemptsLeft;
+        err.textContent = 'Incorrect username or password.' + (left ? ' ' + left + ' attempt' + (left === 1 ? '' : 's') + ' left.' : '');
+        err.style.display = 'block';
+        document.getElementById('l-pw').focus();
+      }
     }
   } catch (e) {
     if (bar) { bar.style.display = 'none'; }
     err.textContent = ' Connection error — check GAS_URL in config.';
     err.style.display = 'block';
-    btn.innerHTML = 'Access Admin Panel →'; btn.disabled = false;
+    btn.innerHTML = 'Sign in to Admin Panel'; btn.disabled = false;
   }
+}
+
+
+// ════════════════════════════════════════════════════════
+// ACCOUNT SETTINGS — change admin username / password
+// ════════════════════════════════════════════════════════
+async function openAccountSettings() {
+  document.getElementById('account-modal')?.remove();
+  const bd = document.createElement('div');
+  bd.className = 'modal-backdrop'; bd.id = 'account-modal'; bd.style.zIndex = '9999';
+  const row = 'style="margin-bottom:12px"';
+  bd.innerHTML = `
+    <div class="modal-box" style="max-width:440px">
+      <div class="modal-title">Account settings</div>
+      <div style="font-size:.85em;color:#5a6177;margin-bottom:16px">Change your admin username and password. Leave <b>New password</b> empty to keep the current one.</div>
+      <div id="ac-err" class="login-error" style="display:none;margin-bottom:12px"></div>
+      <div class="a-input-wrap" ${row}><label class="a-label">Username</label>
+        <input class="a-input" id="ac-user" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="Loading…"></div>
+      <div class="a-input-wrap" ${row}><label class="a-label">New password</label>
+        <input class="a-input" id="ac-new" type="password" autocomplete="new-password" placeholder="At least 8 characters"></div>
+      <div class="a-input-wrap" ${row}><label class="a-label">Confirm new password</label>
+        <input class="a-input" id="ac-new2" type="password" autocomplete="new-password" placeholder="Type it again"></div>
+      <div class="a-input-wrap" ${row}><label class="a-label">Current password <span style="color:#f87171">*</span></label>
+        <input class="a-input" id="ac-cur" type="password" autocomplete="current-password" placeholder="Needed to confirm it's you"></div>
+      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px">
+        <button class="btn-a" id="ac-cancel">Cancel</button>
+        <button class="btn-a btn-primary-a" id="ac-save">Save changes</button>
+      </div>
+    </div>`;
+  document.body.appendChild(bd);
+  bd.onclick = e => { if (e.target === bd) bd.remove(); };
+  bd.querySelector('#ac-cancel').onclick = () => bd.remove();
+
+  const userEl = bd.querySelector('#ac-user'), err = bd.querySelector('#ac-err'), save = bd.querySelector('#ac-save');
+  const showErr = m => { err.textContent = m; err.style.display = 'block'; };
+  try {
+    const pr = await apiPost({ action: 'getAdminProfile', password: S.password });
+    if (pr.success) { userEl.value = pr.username; userEl.placeholder = 'Username'; }
+  } catch (e) { userEl.placeholder = 'Username'; }
+
+  save.onclick = async () => {
+    err.style.display = 'none';
+    const newUser = userEl.value.trim(), n1 = bd.querySelector('#ac-new').value, n2 = bd.querySelector('#ac-new2').value, cur = bd.querySelector('#ac-cur').value;
+    if (!/^[A-Za-z0-9._@-]{3,32}$/.test(newUser)) return showErr('Username must be 3–32 characters: letters, numbers . _ - @');
+    if (n1 && n1.length < 8) return showErr('New password must be at least 8 characters');
+    if (n1 !== n2) return showErr('The two new passwords do not match');
+    if (!cur) { bd.querySelector('#ac-cur').focus(); return showErr('Enter your current password to confirm'); }
+    save.disabled = true; save.innerHTML = '<span class="spin"></span> Saving…';
+    try {
+      const res = await apiPost({ action: 'changeAdminCredentials', password: S.password, currentPassword: cur, newUsername: newUser, newPassword: n1 });
+      if (res.success) { bd.remove(); toast('Account updated. Other devices will need to sign in again.', 'success'); return; }
+      if (res.error === 'TOO_MANY_ATTEMPTS') showErr('Too many wrong attempts. Try again in ' + (res.retryAfter || 60) + ' seconds.');
+      else if (res.error === 'WRONG_CURRENT_PASSWORD') showErr('Current password is wrong.' + (res.attemptsLeft ? ' ' + res.attemptsLeft + ' attempt(s) left.' : ''));
+      else if (res.error !== 'SESSION_EXPIRED') showErr(res.error || 'Could not save');
+    } catch (e) { showErr('Connection error — try again'); }
+    save.disabled = false; save.innerHTML = 'Save changes';
+  };
 }
 
 // ════════════════════════════════════════════════════════
@@ -525,6 +645,7 @@ async function renderDashboard() {
     renderDashContent();
   } catch (e) {
     hideProgress();
+    if (!document.getElementById('dash-forms')) return;   // e.g. session expired → page already switched to login
     document.getElementById('dash-forms').innerHTML = `<div class="empty"><div class="empty-icon">[!]</div><div class="empty-text">Failed to load: ${e.message}<br>Check your GAS_URL in the config section.</div></div>`;
     document.getElementById('dash-stats').innerHTML = '';
   }
@@ -979,6 +1100,7 @@ async function renderFormBuilder(slug, cloneFrom) {
   `);
 
   let existing = null;
+  S.mgrPwdKnown = false;
   let template = null;       // when duplicating: the form we copy fields/settings from
   let responseCount = 0;
   if (cloneFrom) {
@@ -991,10 +1113,11 @@ async function renderFormBuilder(slug, cloneFrom) {
   if (slug) {
     try {
       const [formRes, respRes] = await Promise.all([
-        api({ action: 'getForm', slug }),
+        api({ action: 'getForm', slug, password: S.password }),   // admin token → also returns the manager password
         api({ action: 'getResponses', slug }).catch(()=>({rows:[]}))
       ]);
       if (formRes.success) existing = formRes;
+      S.mgrPwdKnown = !!(existing && typeof existing.managerPassword === 'string');
       // Count data rows (exclude header)
       responseCount = respRes.rows ? Math.max(0, respRes.rows.length - 1) : 0;
     } catch (e) {}
@@ -1117,13 +1240,13 @@ async function renderFormBuilder(slug, cloneFrom) {
             </label>
             <div style="display:flex;gap:8px;align-items:center">
               <input class="a-input" id="b-manager-pwd" type="password"
-                placeholder="${(existing && existing.hasManagerPassword) ? '(password set — type to change)' : 'Set manager password…'}"
+                value="${existing && existing.managerPassword ? afEsc(existing.managerPassword) : ''}"
                 placeholder="Set a password for manager view…" autocomplete="new-password">
               <button type="button" onclick="toggleManagerPwdVisibility()"
                 style="padding:9px 12px;border-radius:8px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.05);color:#94a3b8;cursor:pointer;font-size:.8em;flex-shrink:0"
                 id="mgr-pwd-toggle">Show</button>
             </div>
-            <div class="a-hint" style="margin-top:6px">Share this password with the manager/headmaster. They can see, edit and delete all entries from the public form link without accessing the admin panel.</div>
+            <div class="a-hint" style="margin-top:6px">Share this password with the manager/headmaster. They can see, edit and delete all entries from the public form link without accessing the admin panel. Clear the box and save to remove it.</div>
           </div>
         </div>
       </div>
@@ -1906,9 +2029,9 @@ async function saveForm(existingSlug) {
     accentColor: accent,
     hideBranding: hideBranding,
     publicMode:   document.getElementById('b-public-mode').checked,
-    ...(((document.getElementById('b-manager-pwd') || {}).value || '').trim()
-      ? { managerPassword: document.getElementById('b-manager-pwd').value.trim() }
-      : {}  // empty field = don't overwrite existing password
+    ...((S.mgrPwdKnown || ((document.getElementById('b-manager-pwd') || {}).value || '').trim())
+      ? { managerPassword: ((document.getElementById('b-manager-pwd') || {}).value || '').trim() }
+      : {}  // field couldn't be prefilled → empty = keep the existing password
     )
   };
 
