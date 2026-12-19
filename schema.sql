@@ -42,3 +42,17 @@ CREATE TABLE IF NOT EXISTS app_kv (
   v           TEXT NOT NULL,
   updated_at  TEXT NOT NULL
 );
+
+-- Admin login (the Worker also creates these automatically on first use)
+CREATE TABLE IF NOT EXISTS admin_sessions (
+  token_hash  TEXT PRIMARY KEY,                    -- SHA-256 of the session token the browser holds
+  expires_at  INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS login_guard (           -- 3 wrong logins from one IP -> blocked for 1 minute
+  ip            TEXT PRIMARY KEY,
+  fails         INTEGER NOT NULL,
+  last_at       INTEGER NOT NULL,
+  blocked_until INTEGER NOT NULL DEFAULT 0
+);
+-- Admin username/password (hashed) is stored in app_kv under key 'admin_creds'.
+-- Locked out?  DELETE FROM app_kv WHERE k = 'admin_creds';   (login becomes admin + ADMIN_PASSWORD again)
