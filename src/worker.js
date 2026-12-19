@@ -5,7 +5,9 @@
 // Binding (wrangler.toml):
 //   D1 database  -> env.DB   (binding name must be "DB")
 // Secrets / variables (Cloudflare dashboard -> Worker -> Settings -> Variables):
-//   ADMIN_PASSWORD   admin login password
+//   ADMIN_PASSWORD   first-time admin password (username "admin"). Once the admin saves new
+//                    credentials in Account settings they live in D1 (hashed) and this is ignored.
+//                    Locked out? Run in D1 console:  DELETE FROM app_kv WHERE k = 'admin_creds';
 //   GAS_UPLOAD_URL   Apps Script /exec URL that stores uploaded photos in Drive
 // Optional / legacy (only if you use direct Drive service-account uploads):
 //   GOOGLE_SA_EMAIL, GOOGLE_SA_PRIVATE_KEY, DRIVE_ROOT_FOLDER_ID
@@ -55,9 +57,13 @@ export default {
         if (denied) return jsonOut({ success: false, error: denied });
       }
       switch (action) {
-        case 'verifyAdmin':          result = verifyAdmin(req, env); break;
+        case 'verifyAdmin':          result = await verifyAdmin(req, env); break;
+        case 'adminLogin':           result = await adminLogin(request, env, req); break;
+        case 'adminLogout':          result = await adminLogout(env, req.password); break;
+        case 'getAdminProfile':      result = await getAdminProfile(env, req.password); break;
+        case 'changeAdminCredentials': result = await changeAdminCredentials(request, env, req); break;
         case 'getForms':             result = await getForms(env, req.password); break;
-        case 'getForm':              result = await getForm(env, req.slug); break;
+        case 'getForm':              result = await getForm(env, req.slug, req.password); break;
         case 'createForm':           result = await createForm(env, req); break;
         case 'updateForm':           result = await updateForm(env, req); break;
         case 'deleteForm':           result = await deleteForm(env, req.slug, req.password); break;
@@ -95,6 +101,7 @@ export default {
 // ─────────────────────────────────────────────────────────
 // createForm/updateForm carry a NEW managerPassword as data, not as a login.
 function credentialOf(action, req) {
+  if (action === 'adminLogin') return '';   // has its own username+password check and rate limit
   const managerLogin = action === 'getManagerSubmissions' || action === 'getRecordsByRows';
   return String((managerLogin ? req.managerPassword : req.password) || '');
 }
@@ -105,6 +112,8 @@ const BLOCK_MS = 15 * 60 * 1000;
 // Returns '' when the password is right, otherwise the error to send.
 // The attempt is recorded BEFORE checking, so parallel guesses also count.
 async function guardPassword(request, env, slug, secret) {
+  // Admin session tokens are 64 random hex chars: unguessable, so no rate limit needed.
+  if (/^[0-9a-f]{64}$/.test(secret)) return (await isAdminSecret(env, secret)) ? '' : 'SESSION_EXPIRED';
   const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
   const now = Date.now();
   await env.DB.prepare('CREATE TABLE IF NOT EXISTS auth_fails (id INTEGER PRIMARY KEY AUTOINCREMENT, ip TEXT NOT NULL, at INTEGER NOT NULL)').run();
@@ -118,14 +127,187 @@ async function guardPassword(request, env, slug, secret) {
     await forget();
     return 'Too many wrong passwords. Try again after 15 minutes.';
   }
-  const ok = secret === env.ADMIN_PASSWORD || (!!slug && secret === await getManagerPassword(env, slug));
+  const ok = !!slug && secret === await getManagerPassword(env, slug);
   if (!ok) return 'WRONG_PASSWORD';
   await forget();
   return '';
 }
 
-function verifyAdmin(req, env) {
-  return { success: req.password === env.ADMIN_PASSWORD };
+async function verifyAdmin(req, env) {
+  return { success: await isAdminSecret(env, req.password) };
+}
+
+// ─────────────────────────────────────────────────────────
+// ADMIN LOGIN  (username + password → session token)
+// The token is what the browser sends as `password` on every admin request.
+// ─────────────────────────────────────────────────────────
+const LOGIN_MAX_FAILS = 3;                 // wrong tries ...
+const LOGIN_BLOCK_MS  = 60 * 1000;         // ... then blocked for 1 minute
+const LOGIN_STALE_MS  = 10 * 60 * 1000;    // old wrong tries are forgotten after 10 min
+const SESSION_MS      = 12 * 60 * 60 * 1000;   // sliding: every use extends it
+const CREDS_KEY       = 'admin_creds';
+let _authReady = false;
+
+const _enc = new TextEncoder();
+const _hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+const _b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const _unb64 = str => Uint8Array.from(atob(str), c => c.charCodeAt(0));
+async function sha256Hex(str) { return _hex(await crypto.subtle.digest('SHA-256', _enc.encode(str))); }
+function safeEq(a, b) {
+  if (a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+async function pbkdf2(password, salt, iterations) {
+  const key = await crypto.subtle.importKey('raw', _enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+  return crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, key, 256);
+}
+async function hashPassword(password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iter = 100000;   // Workers' maximum
+  return iter + '$' + _b64(salt) + '$' + _b64(await pbkdf2(password, salt, iter));
+}
+
+async function ensureAuthTables(env) {
+  if (_authReady) return;
+  await env.DB.batch([
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS admin_sessions (token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)'),
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS login_guard (ip TEXT PRIMARY KEY, fails INTEGER NOT NULL, last_at INTEGER NOT NULL, blocked_until INTEGER NOT NULL DEFAULT 0)'),
+  ]);
+  _authReady = true;
+}
+
+async function getCreds(env) {
+  const row = await env.DB.prepare('SELECT v FROM app_kv WHERE k = ?').bind(CREDS_KEY).first();
+  if (!row) return null;
+  try { const c = JSON.parse(row.v); return (c && c.user && c.hash) ? c : null; } catch (e) { return null; }
+}
+
+// True when username + password are right. Before the admin ever saves new credentials the
+// login is username "admin" + the ADMIN_PASSWORD variable.
+async function checkAdminCreds(env, username, password) {
+  username = String(username || '').trim().toLowerCase();
+  password = String(password || '');
+  const creds = await getCreds(env);
+  if (!creds) {
+    const u = username === 'admin';
+    const p = !!env.ADMIN_PASSWORD && safeEq(await sha256Hex(password), await sha256Hex(String(env.ADMIN_PASSWORD)));
+    return u && p;
+  }
+  const [iter, salt, hash] = creds.hash.split('$');
+  const got = _b64(await pbkdf2(password, _unb64(salt), +iter));
+  const p = safeEq(got, hash);
+  const u = safeEq(await sha256Hex(username), await sha256Hex(creds.user));
+  return u && p;
+}
+
+// Is this string a live admin session token?
+async function isAdminSecret(env, secret) {
+  if (typeof secret !== 'string' || !/^[0-9a-f]{64}$/.test(secret)) return false;
+  await ensureAuthTables(env);
+  const h = await sha256Hex(secret);
+  const now = Date.now();
+  const row = await env.DB.prepare('SELECT expires_at FROM admin_sessions WHERE token_hash = ?').bind(h).first();
+  if (!row || row.expires_at < now) return false;
+  if (row.expires_at - now < SESSION_MS / 2) {
+    await env.DB.prepare('UPDATE admin_sessions SET expires_at = ? WHERE token_hash = ?').bind(now + SESSION_MS, h).run();
+  }
+  return true;
+}
+
+// ── wrong-attempt limiter (per IP): 3 wrong tries → blocked for 1 minute ──
+async function loginBlockedFor(env, ip) {
+  const row = await env.DB.prepare('SELECT blocked_until FROM login_guard WHERE ip = ?').bind(ip).first();
+  const now = Date.now();
+  return (row && row.blocked_until > now) ? Math.ceil((row.blocked_until - now) / 1000) : 0;
+}
+// Records a wrong try. Returns { blockedFor (seconds, 0 = not blocked), left (tries remaining) }.
+async function loginFailed(env, ip) {
+  const now = Date.now();
+  const row = await env.DB.prepare('SELECT fails, last_at FROM login_guard WHERE ip = ?').bind(ip).first();
+  let fails = (row && now - row.last_at < LOGIN_STALE_MS) ? row.fails + 1 : 1;
+  let blockedUntil = 0;
+  if (fails >= LOGIN_MAX_FAILS) { blockedUntil = now + LOGIN_BLOCK_MS; fails = 0; }
+  await env.DB.prepare(
+    'INSERT INTO login_guard (ip, fails, last_at, blocked_until) VALUES (?,?,?,?) ' +
+    'ON CONFLICT(ip) DO UPDATE SET fails=excluded.fails, last_at=excluded.last_at, blocked_until=excluded.blocked_until'
+  ).bind(ip, fails, now, blockedUntil).run();
+  return { blockedFor: blockedUntil ? Math.ceil(LOGIN_BLOCK_MS / 1000) : 0, left: LOGIN_MAX_FAILS - fails };
+}
+async function loginSucceeded(env, ip) {
+  await env.DB.prepare('DELETE FROM login_guard WHERE ip = ?').bind(ip).run();
+  await env.DB.prepare('DELETE FROM login_guard WHERE last_at < ?').bind(Date.now() - LOGIN_STALE_MS).run();
+}
+
+async function adminLogin(request, env, req) {
+  if (request.method !== 'POST') return { success: false, error: 'Login must use POST' };
+  await ensureAuthTables(env);
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const wait = await loginBlockedFor(env, ip);
+  if (wait) return { success: false, error: 'TOO_MANY_ATTEMPTS', retryAfter: wait };
+
+  if (!(await checkAdminCreds(env, req.username, req.password))) {
+    const f = await loginFailed(env, ip);
+    return f.blockedFor
+      ? { success: false, error: 'TOO_MANY_ATTEMPTS', retryAfter: f.blockedFor }
+      : { success: false, error: 'WRONG_LOGIN', attemptsLeft: f.left };
+  }
+  await loginSucceeded(env, ip);
+
+  const token = _hex(crypto.getRandomValues(new Uint8Array(32)));
+  const now = Date.now();
+  await env.DB.prepare('DELETE FROM admin_sessions WHERE expires_at < ?').bind(now).run();
+  await env.DB.prepare('INSERT INTO admin_sessions (token_hash, expires_at) VALUES (?, ?)').bind(await sha256Hex(token), now + SESSION_MS).run();
+  const creds = await getCreds(env);
+  return { success: true, token, username: creds ? creds.user : 'admin' };
+}
+
+async function adminLogout(env, token) {
+  if (typeof token === 'string' && /^[0-9a-f]{64}$/.test(token)) {
+    await ensureAuthTables(env);
+    await env.DB.prepare('DELETE FROM admin_sessions WHERE token_hash = ?').bind(await sha256Hex(token)).run();
+  }
+  return { success: true };
+}
+
+async function getAdminProfile(env, token) {
+  if (!(await isAdminSecret(env, token))) return { success: false, error: 'SESSION_EXPIRED' };
+  const creds = await getCreds(env);
+  return { success: true, username: creds ? creds.user : 'admin' };
+}
+
+// Change username and/or password. Needs the logged-in session AND the current password.
+async function changeAdminCredentials(request, env, req) {
+  if (request.method !== 'POST') return { success: false, error: 'Must use POST' };
+  if (!(await isAdminSecret(env, req.password))) return { success: false, error: 'SESSION_EXPIRED' };
+  await ensureAuthTables(env);
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const wait = await loginBlockedFor(env, ip);
+  if (wait) return { success: false, error: 'TOO_MANY_ATTEMPTS', retryAfter: wait };
+
+  const cur = await getCreds(env);
+  const curUser = cur ? cur.user : 'admin';
+  if (!(await checkAdminCreds(env, curUser, req.currentPassword))) {
+    const f = await loginFailed(env, ip);
+    return f.blockedFor
+      ? { success: false, error: 'TOO_MANY_ATTEMPTS', retryAfter: f.blockedFor }
+      : { success: false, error: 'WRONG_CURRENT_PASSWORD', attemptsLeft: f.left };
+  }
+  await loginSucceeded(env, ip);
+
+  const newUser = String(req.newUsername || curUser).trim().toLowerCase();
+  if (!/^[a-z0-9._@-]{3,32}$/.test(newUser)) return { success: false, error: 'Username must be 3–32 characters: letters, numbers . _ - @' };
+  const newPass = String(req.newPassword || '');
+  if (newPass && newPass.length < 8) return { success: false, error: 'New password must be at least 8 characters' };
+
+  const hash = await hashPassword(newPass || String(req.currentPassword));
+  await env.DB.prepare(
+    'INSERT INTO app_kv (k, v, updated_at) VALUES (?,?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at'
+  ).bind(CREDS_KEY, JSON.stringify({ user: newUser, hash }), new Date().toISOString()).run();
+  // every other logged-in browser must sign in again with the new details
+  await env.DB.prepare('DELETE FROM admin_sessions WHERE token_hash != ?').bind(await sha256Hex(req.password)).run();
+  return { success: true, username: newUser };
 }
 
 async function getManagerPassword(env, slug) {
@@ -154,7 +336,7 @@ async function getPresets(env) {
 }
 
 async function savePresetsAction(env, password, presets) {
-  if (password !== env.ADMIN_PASSWORD) return { success: false, error: 'Invalid password' };
+  if (!(await isAdminSecret(env, password))) return { success: false, error: 'Invalid password' };
   const json = JSON.stringify(Array.isArray(presets) ? presets : []);
   const now = new Date().toISOString();
   await env.DB.prepare(
@@ -182,7 +364,7 @@ function rowToForm(row) {
 }
 
 async function getForms(env, password) {
-  if (!password || password !== env.ADMIN_PASSWORD) return { success: false, error: 'Invalid password' };
+  if (!password || !(await isAdminSecret(env, password))) return { success: false, error: 'Invalid password' };
   const { results } = await env.DB.prepare('SELECT * FROM forms ORDER BY created_at DESC').all();
   const last = await env.DB.prepare('SELECT slug, MAX(created_at) AS last_at FROM submissions GROUP BY slug').all();
   const lastBySlug = {};
@@ -191,19 +373,22 @@ async function getForms(env, password) {
   return { success: true, forms };
 }
 
-async function getForm(env, slug) {
+async function getForm(env, slug, adminToken) {
   if (!slug) return { success: false, error: 'No slug provided' };
   const row = await env.DB.prepare('SELECT * FROM forms WHERE slug = ?').bind(slug).first();
   if (!row) return { success: false, error: 'Form not found: ' + slug };
   const f = rowToForm(row);
-  return {
+  const out = {
     success: true, slug: f.slug, title: f.title, def: f.def, locked: f.locked,
     hasManagerPassword: !!(row.manager_password && row.manager_password.length > 0),
   };
+  // Only a logged-in admin gets the manager password back (so the edit form can show it).
+  if (adminToken && await isAdminSecret(env, adminToken)) out.managerPassword = row.manager_password || '';
+  return out;
 }
 
 async function createForm(env, req) {
-  if (req.password !== env.ADMIN_PASSWORD) return { success: false, error: 'Invalid password' };
+  if (!(await isAdminSecret(env, req.password))) return { success: false, error: 'Invalid password' };
   const slug = (req.slug || '').toLowerCase().trim();
   if (!slug || !/^[a-z0-9-]+$/.test(slug))
     return { success: false, error: 'Invalid slug — use only lowercase letters, numbers, hyphens' };
@@ -224,7 +409,7 @@ async function createForm(env, req) {
 }
 
 async function updateForm(env, req) {
-  if (req.password !== env.ADMIN_PASSWORD) return { success: false, error: 'Invalid password' };
+  if (!(await isAdminSecret(env, req.password))) return { success: false, error: 'Invalid password' };
   const row = await env.DB.prepare('SELECT * FROM forms WHERE slug = ?').bind(req.slug).first();
   if (!row) return { success: false, error: 'Form not found' };
 
@@ -284,7 +469,7 @@ async function recomputeDupKeysForSlug(env, slug, fields) {
 // so the same form can be reused for the next year / batch. Admin password required.
 // (Photos already stored in Google Drive are not touched.)
 async function clearSubmissions(env, slug, password) {
-  if (password !== env.ADMIN_PASSWORD) return { success: false, error: 'Invalid password' };
+  if (!(await isAdminSecret(env, password))) return { success: false, error: 'Invalid password' };
   const form = await env.DB.prepare('SELECT slug FROM forms WHERE slug = ?').bind(slug).first();
   if (!form) return { success: false, error: 'Form not found' };
   const del = await env.DB.prepare('DELETE FROM submissions WHERE slug = ?').bind(slug).run();
@@ -293,7 +478,7 @@ async function clearSubmissions(env, slug, password) {
 }
 
 async function deleteForm(env, slug, password) {
-  if (password !== env.ADMIN_PASSWORD) return { success: false, error: 'Invalid password' };
+  if (!(await isAdminSecret(env, password))) return { success: false, error: 'Invalid password' };
   const row = await env.DB.prepare('SELECT slug FROM forms WHERE slug = ?').bind(slug).first();
   if (!row) return { success: false, error: 'Form not found' };
   // Item 9: deleting a form deletes all its submissions too.
@@ -303,7 +488,7 @@ async function deleteForm(env, slug, password) {
 }
 
 async function toggleLock(env, slug, locked, password) {
-  if (password !== env.ADMIN_PASSWORD) return { success: false, error: 'Invalid password' };
+  if (!(await isAdminSecret(env, password))) return { success: false, error: 'Invalid password' };
   const res = await env.DB.prepare('UPDATE forms SET locked = ? WHERE slug = ?')
     .bind(locked === true || locked === 'true' ? 1 : 0, slug).run();
   if (!res.meta.changes) return { success: false, error: 'Form not found' };
@@ -429,7 +614,7 @@ async function getManagerSubmissions(env, slug, managerPassword, offset, limit) 
   if (!slug) return { success: false, error: 'No slug' };
   if (!managerPassword) return { success: false, error: 'WRONG_PASSWORD' };
 
-  const isAdmin = managerPassword === (await getEnvAdminPassword(env));
+  const isAdmin = await isAdminSecret(env, managerPassword);
   if (!isAdmin) {
     const stored = await getManagerPassword(env, slug);
     if (stored === null) return { success: false, error: 'Form not found' };
@@ -463,7 +648,7 @@ async function getRecordsByRows(env, slug, managerPassword, rows) {
   if (!slug) return { success: false, error: 'No slug' };
   if (!managerPassword) return { success: false, error: 'WRONG_PASSWORD' };
 
-  const isAdmin = managerPassword === (await getEnvAdminPassword(env));
+  const isAdmin = await isAdminSecret(env, managerPassword);
   if (!isAdmin) {
     const stored = await getManagerPassword(env, slug);
     if (stored === null) return { success: false, error: 'Form not found' };
@@ -482,8 +667,6 @@ async function getRecordsByRows(env, slug, managerPassword, rows) {
   return { success: true, records };
 }
 
-// verifyAdmin() reads env directly; small helper so getManagerSubmissions reads consistently
-async function getEnvAdminPassword(env) { return env.ADMIN_PASSWORD; }
 
 async function searchSubmissions(env, slug, query, deviceId, password) {
   if (!slug || !query) return { success: true, records: [], headers: [] };
@@ -499,7 +682,7 @@ async function searchSubmissions(env, slug, query, deviceId, password) {
   // Private form: only the admin / form manager may search every entry.
   let canSeeAll = publicMode;
   if (!canSeeAll && password) {
-    canSeeAll = password === env.ADMIN_PASSWORD || password === (await getManagerPassword(env, slug));
+    canSeeAll = (await isAdminSecret(env, password)) || password === (await getManagerPassword(env, slug));
   }
   if (!canSeeAll) {
     if (!deviceId) return { success: true, records: [], headers };
@@ -541,7 +724,7 @@ async function submitRecord(env, slug, valuesObj, deviceId) {
 }
 
 async function updateRecord(env, slug, row, valuesObj, password, deviceId) {
-  const isAdmin = password === env.ADMIN_PASSWORD;
+  const isAdmin = await isAdminSecret(env, password);
   let isManager = false;
   if (!isAdmin && password) {
     const stored = await getManagerPassword(env, slug);
@@ -586,7 +769,7 @@ async function updateRecord(env, slug, row, valuesObj, password, deviceId) {
 }
 
 async function deleteRecord(env, slug, row, password, deviceId) {
-  const isAdmin = password === env.ADMIN_PASSWORD;
+  const isAdmin = await isAdminSecret(env, password);
   let isManager = false;
   if (!isAdmin && password) {
     const stored = await getManagerPassword(env, slug);
@@ -692,7 +875,7 @@ function planIdAllotment(rows, cfg) {
 }
 
 async function allotIds(env, req) {
-  if (req.password !== env.ADMIN_PASSWORD) return { success: false, error: 'WRONG_PASSWORD' };
+  if (!(await isAdminSecret(env, req.password))) return { success: false, error: 'WRONG_PASSWORD' };
   const slug = req.slug;
   const { fields } = await getFormFields(env, slug);
   const idField = fields.find(f => f.id === req.fieldId && isIdField(f));
@@ -795,7 +978,7 @@ async function getFieldCounts(env, slug) {
 // ?data={"action":"exportCsv","slug":"...","password":"..."}
 // ─────────────────────────────────────────────────────────
 async function exportCsv(env, slug, password) {
-  if (password !== env.ADMIN_PASSWORD) return jsonOut({ success: false, error: 'Invalid password' });
+  if (!(await isAdminSecret(env, password))) return jsonOut({ success: false, error: 'Invalid password' });
   const { fields } = await getFormFields(env, slug);
   const { results } = await env.DB.prepare('SELECT * FROM submissions WHERE slug=? ORDER BY id ASC').bind(slug).all();
   const esc = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
