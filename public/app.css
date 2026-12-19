@@ -1786,6 +1786,9 @@ input[type=color]{width:100%;height:100%;border:none;cursor:pointer;background:n
 .a-brand-logo{display:flex;align-items:center;gap:7px;font-family:'JetBrains Mono',monospace;font-size:.75em;font-weight:700;color:var(--acc);letter-spacing:1.5px;text-transform:uppercase;margin-bottom:6px}
 .a-brand-name{font-weight:800;font-size:1.05em;color:#c8d0e0;letter-spacing:-.2px}
 .a-nav{padding:6px 10px;flex:1}
+.a-nav.a-nav-bottom{flex:none;padding:6px 10px 8px;border-top:1px solid rgba(255,255,255,.05)}
+.admin-wrap[data-theme="light"] .a-nav.a-nav-bottom{border-top-color:#e5e7eb}
+.admin-wrap[data-theme="dark"] .a-nav.a-nav-bottom{border-top-color:#30363d}
 .a-nav-item{
   display:flex;align-items:center;gap:10px;
   padding:10px 12px;border-radius:10px;

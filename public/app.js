@@ -356,17 +356,19 @@ function adminShell(inner, activeNav = '') {
           <div class="a-nav-item ${activeNav==='cleanup'?'active':''}" onclick="go('#/cleanup');closeMobileSidebar()">
             <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5"/></svg></span> Cleanup
           </div>
+        </nav>
+        <div class="a-nav a-nav-bottom">
           <div class="a-nav-item" onclick="openAccountSettings();closeMobileSidebar()">
             <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg></span> Account
           </div>
-        </nav>
+        </div>
         <div class="a-sidebar-foot">
           v1.0 · PrintoForms<br>
           <span style="color:#3d4560">© Printo Cards &amp; Technologies</span><br>
           <button class="theme-toggle-btn" onclick="toggleAdminTheme()" style="margin:8px 0;width:100%">
             <span id="admin-theme-icon-side">${savedTheme === 'light' ? '&#9790;' : '&#9788;'}</span> <span id="admin-theme-label">${savedTheme === 'light' ? 'Dark Mode' : 'Light Mode'}</span>
           </button>
-          <span style="cursor:pointer;color:#5a6177" onclick="logout()" style="display:inline-flex;align-items:center;gap:5px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;flex-shrink:0" ><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg> Log out</span>
+          <span style="cursor:pointer;color:#5a6177;display:inline-flex;align-items:center;gap:5px" onclick="logout()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;flex-shrink:0" ><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg> Log out</span>
         </div>
       </aside>
       <main class="a-main" id="a-main">${inner}</main>
@@ -379,7 +381,10 @@ function logout() {
   S.session = false; S.password = '';
   sessionStorage.removeItem('fbp_auth');
   sessionStorage.removeItem('fbp_pw');
-  go('#/admin');
+  // If we are already on #/admin, setting the hash again fires no hashchange,
+  // so the login screen would never render. Render it directly in that case.
+  if (location.hash === '#/admin' || location.hash === '' || location.hash === '#') route();
+  else go('#/admin');
 }
 
 // ════════════════════════════════════════════════════════
@@ -403,7 +408,7 @@ function renderLogin() {
             <label class="a-label" style="font-size:.8em;margin-bottom:6px;display:block">Password</label>
             <div style="position:relative">
               <input class="a-input" type="password" id="l-pw" placeholder="Enter password…" autocomplete="current-password" style="padding-right:40px">
-              <button onclick="const i=document.getElementById('l-pw');i.type=i.type==='password'?'text':'password'" style="position:absolute;right:10px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;color:#5a6177;display:flex;align-items:center;padding:4px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;flex-shrink:0" ><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
+              <button type="button" onclick="const i=document.getElementById('l-pw');i.type=i.type==='password'?'text':'password'" style="position:absolute;right:10px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;color:#5a6177;display:flex;align-items:center;padding:4px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;flex-shrink:0" ><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
             </div>
           </div>
           <button class="btn-a btn-primary-a" style="width:100%;justify-content:center;padding:13px;font-size:.92em" id="l-btn" onclick="doLogin()">
@@ -432,30 +437,48 @@ function renderLogin() {
   </div>`;
   document.getElementById('l-pw').addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
   document.getElementById('l-user').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('l-pw').focus(); });
-  setTimeout(() => document.getElementById('l-user')?.focus(), 50);
+  const _savedLock = getSavedLoginLockSecs();
+  if (_savedLock) lockLogin(_savedLock, false);
+  else setTimeout(() => document.getElementById('l-user')?.focus(), 50);
 }
 
 let _loginLockTimer = null;
-// Too many wrong tries: lock the form and count down the seconds
-function lockLogin(secs) {
+const LOGIN_LOCK_KEY = 'fbp_login_lock_until';   // absolute timestamp (ms), survives closing the tab/window
+function getSavedLoginLockSecs() {
+  try {
+    const until = Number(localStorage.getItem(LOGIN_LOCK_KEY) || 0);
+    const left = Math.ceil((until - Date.now()) / 1000);
+    if (left > 0) return left;
+    localStorage.removeItem(LOGIN_LOCK_KEY);
+  } catch (e) {}
+  return 0;
+}
+// Too many wrong tries: lock the form and count down the seconds.
+// `fresh` = true when the server just blocked us (store a new deadline);
+// false when restoring an existing deadline after a reload.
+function lockLogin(secs, fresh = true) {
   const btn = document.getElementById('l-btn'), err = document.getElementById('login-err');
   const u = document.getElementById('l-user'), p = document.getElementById('l-pw');
   if (!btn || !err) return;
   clearInterval(_loginLockTimer);
+  let until = Date.now() + secs * 1000;
+  if (!fresh) { try { until = Number(localStorage.getItem(LOGIN_LOCK_KEY)) || until; } catch (e) {} }
+  else { try { localStorage.setItem(LOGIN_LOCK_KEY, String(until)); } catch (e) {} }
   const label = 'Sign in to Admin Panel';
   const tick = () => {
-    if (secs <= 0) {
+    const left = Math.ceil((until - Date.now()) / 1000);
+    if (left <= 0) {
       clearInterval(_loginLockTimer); _loginLockTimer = null;
+      try { localStorage.removeItem(LOGIN_LOCK_KEY); } catch (e) {}
       btn.disabled = false; btn.innerHTML = label; err.style.display = 'none';
       if (u) u.disabled = false; if (p) p.disabled = false;
       if (u) u.focus();
       return;
     }
-    err.textContent = 'Too many wrong attempts. Try again in ' + secs + 's.';
+    err.textContent = 'Too many wrong attempts. Try again in ' + left + 's.';
     err.style.display = 'block';
-    btn.disabled = true; btn.textContent = 'Locked (' + secs + 's)';
+    btn.disabled = true; btn.textContent = 'Locked (' + left + 's)';
     if (u) u.disabled = true; if (p) p.disabled = true;
-    secs--;
   };
   tick();
   _loginLockTimer = setInterval(tick, 1000);
@@ -484,6 +507,7 @@ async function doLogin() {
   try {
     const res = await apiPost({ action: 'adminLogin', username: user, password: pw });
     if (res.success) {
+      try { localStorage.removeItem(LOGIN_LOCK_KEY); } catch (e) {}
       if (bar) { bar.querySelector('.lpb-fill').style.width = '100%'; bar.querySelector('.lpb-fill').style.background = '#22c55e'; }
       // From here on the session token is what travels as "password" on every admin request
       S.session = true; S.password = res.token;
@@ -518,6 +542,22 @@ async function doLogin() {
 }
 
 
+// Password input with a show/hide eye button
+function pwField(id, autocomplete, placeholder) {
+  return `<div style="position:relative">
+    <input class="a-input" id="${id}" type="password" autocomplete="${autocomplete}" placeholder="${placeholder}" style="padding-right:42px">
+    <button type="button" tabindex="-1" title="Show / hide" aria-label="Show or hide password" onclick="togglePw('${id}',this)" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;color:#5a6177;display:flex;align-items:center;padding:6px">${PW_EYE}</button>
+  </div>`;
+}
+const PW_EYE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+const PW_EYE_OFF = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+function togglePw(id, btn) {
+  const i = document.getElementById(id); if (!i) return;
+  const show = i.type === 'password';
+  i.type = show ? 'text' : 'password';
+  btn.innerHTML = show ? PW_EYE_OFF : PW_EYE;
+}
+
 // ════════════════════════════════════════════════════════
 // ACCOUNT SETTINGS — change admin username / password
 // ════════════════════════════════════════════════════════
@@ -534,11 +574,11 @@ async function openAccountSettings() {
       <div class="a-input-wrap" ${row}><label class="a-label">Username</label>
         <input class="a-input" id="ac-user" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="Loading…"></div>
       <div class="a-input-wrap" ${row}><label class="a-label">New password</label>
-        <input class="a-input" id="ac-new" type="password" autocomplete="new-password" placeholder="At least 8 characters"></div>
+        ${pwField('ac-new','new-password','At least 8 characters')}</div>
       <div class="a-input-wrap" ${row}><label class="a-label">Confirm new password</label>
-        <input class="a-input" id="ac-new2" type="password" autocomplete="new-password" placeholder="Type it again"></div>
+        ${pwField('ac-new2','new-password','Type it again')}</div>
       <div class="a-input-wrap" ${row}><label class="a-label">Current password <span style="color:#f87171">*</span></label>
-        <input class="a-input" id="ac-cur" type="password" autocomplete="current-password" placeholder="Needed to confirm it's you"></div>
+        ${pwField('ac-cur','current-password',"Needed to confirm it\'s you")}</div>
       <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px">
         <button class="btn-a" id="ac-cancel">Cancel</button>
         <button class="btn-a btn-primary-a" id="ac-save">Save changes</button>
@@ -3167,6 +3207,23 @@ async function exportCSV(slug) {
   }
   hideProgress();
   if (filtered && !allRecords.length) { toast('No entries match the current filter — nothing to export', 'info'); return; }
+
+  // Order: by the allotted Unique ID (ascending / serial order) when the form has one;
+  // entries without an ID go last. Ties and ID-less forms fall back to oldest-first.
+  const idIdx = fields.findIndex(f => (f.type || '').toUpperCase().includes('UNIQUE_ID'));
+  const _ts = r => { const t = new Date(r.timestamp).getTime(); return isNaN(t) ? 0 : t; };
+  allRecords = allRecords.slice().sort((a, b) => {
+    if (idIdx >= 0) {
+      const av = String((a.answers || [])[idIdx] || '').trim(), bv = String((b.answers || [])[idIdx] || '').trim();
+      if (av && !bv) return -1;
+      if (!av && bv) return 1;
+      if (av && bv) {
+        const c = av.localeCompare(bv, undefined, { numeric: true, sensitivity: 'base' });
+        if (c) return c;
+      }
+    }
+    return _ts(a) - _ts(b);
+  });
 
   const headers = ['Timestamp', ...fields.map(f => f.title)];
   const rows    = allRecords.map(r => [new Date(r.timestamp).toLocaleString(), ...r.answers.map((val, i) => {
