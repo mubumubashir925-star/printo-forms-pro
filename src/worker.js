@@ -76,6 +76,7 @@ export default {
         case 'exportCsv':            return await exportCsv(env, req.slug, req.password); // returns Response directly
         case 'getPublicDuplicates':  result = await getPublicDuplicates(env, req.slug, req.deviceId); break;
         case 'getDupCount':          result = await getDupCount(env, req.slug); break;
+        case 'allotIds':             result = await allotIds(env, req); break;
         case 'getFieldCounts':       result = await getFieldCounts(env, req.slug); break;
         case 'checkSubmitDuplicate': result = await checkSubmitDuplicate(env, req.slug, req.values); break;
         case 'getPresets':           result = await getPresets(env); break;
@@ -262,14 +263,17 @@ async function updateForm(env, req) {
 }
 
 async function recomputeDupKeysForSlug(env, slug, fields) {
-  const { results } = await env.DB.prepare('SELECT id, values_json FROM submissions WHERE slug=?').bind(slug).all();
+  const { results } = await env.DB.prepare('SELECT id, values_json, dup_key FROM submissions WHERE slug=?').bind(slug).all();
   if (!results || !results.length) return;
-  const stmts = results.map(r => {
+  const stmts = [];
+  for (const r of results) {
     let values = {};
     try { values = JSON.parse(r.values_json || '{}'); } catch (e) {}
     const dupKey = computeDupKey(fields, values);
-    return env.DB.prepare('UPDATE submissions SET dup_key=? WHERE id=?').bind(dupKey, r.id);
-  });
+    // Skip rows whose key did not change: saves database writes (quota).
+    if ((r.dup_key || '') !== dupKey) stmts.push(env.DB.prepare('UPDATE submissions SET dup_key=? WHERE id=?').bind(dupKey, r.id));
+  }
+  if (!stmts.length) return;
   const CHUNK = 50;
   for (let i = 0; i < stmts.length; i += CHUNK) {
     await env.DB.batch(stmts.slice(i, i + CHUNK));
@@ -315,9 +319,16 @@ async function getFormStats(env, slug) {
 // ─────────────────────────────────────────────────────────
 // SUBMISSIONS
 // ─────────────────────────────────────────────────────────
+// Duplicate check fields. If the admin ticked any fields (f.dupKey) exactly those
+// are compared together; otherwise the original rule applies (first 4 plain fields).
+// Photo and Unique ID fields are never part of the key.
+function isIdField(f) { return (f.type || '').includes('UNIQUE_ID'); }
 function dupKeyFieldsOf(defFields) {
-  return defFields
-    .filter(f => !['LIST', 'MULTIPLE_CHOICE', 'CHECKBOX', 'FILE_UPLOAD'].some(t => (f.type || '').includes(t)))
+  const usable = defFields.filter(f => !isIdField(f) && !(f.type || '').includes('FILE_UPLOAD'));
+  const chosen = usable.filter(f => f.dupKey === true);
+  if (chosen.length) return chosen;
+  return usable
+    .filter(f => !['LIST', 'MULTIPLE_CHOICE', 'CHECKBOX'].some(t => (f.type || '').includes(t)))
     .slice(0, 4);
 }
 function dupNorm(val, fieldType) {
@@ -513,6 +524,8 @@ async function submitRecord(env, slug, valuesObj, deviceId) {
   let fields = [];
   try { fields = JSON.parse(formRow.fields_json || '[]'); } catch (e) {}
   const cleanValues = sanitizeValuesByType(fields, valuesObj);
+  // Unique IDs are only ever written by the admin "Allot IDs" action.
+  for (const f of fields) if (isIdField(f)) delete cleanValues[f.id];
   const dupKey = computeDupKey(fields, cleanValues);
   const now = new Date().toISOString();
 
@@ -551,8 +564,10 @@ async function updateRecord(env, slug, row, valuesObj, password, deviceId) {
   if (!sub) return { success: false, error: 'Record not found' };
   let values = {};
   try { values = JSON.parse(sub.values_json || '{}'); } catch (e) {}
+  const { fields: defFields } = await getFormFields(env, slug);
+  const idIds = new Set(defFields.filter(isIdField).map(f => f.id));
   if (valuesObj && typeof valuesObj === 'object') {
-    for (const [k, v] of Object.entries(valuesObj)) values[k] = v || '';
+    for (const [k, v] of Object.entries(valuesObj)) { if (!idIds.has(k)) values[k] = v || ''; }
   }
 
   // dup_key must be recomputed here too — otherwise editing a submission's
@@ -615,6 +630,118 @@ async function getPublicDuplicates(env, slug, deviceId) {
     }
   }
   return { success: true, groups, totalDups };
+}
+
+// ════════════════════════════════════════════════════════
+// UNIQUE ID ALLOTMENT (admin only)
+// ════════════════════════════════════════════════════════
+function escRe(s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+
+// Pure planning step (no database access) so it can be tested on its own.
+function planIdAllotment(rows, cfg) {
+  const { fieldId, prefix, suffix, startNum, width, step, mode, orderBy, restartBy } = cfg;
+  const head = g => prefix + (restartBy && g ? g + '-' : '');
+  const fmt = (g, n) => head(g) + String(n).padStart(width, '0') + suffix;
+  const items = rows.map((r, idx) => {
+    const v = r.values || {};
+    return { id: r.id, idx, cur: String(v[fieldId] == null ? '' : v[fieldId]).trim(),
+             group: restartBy ? String(v[restartBy] == null ? '' : v[restartBy]).trim() : '',
+             key: orderBy ? String(v[orderBy] == null ? '' : v[orderBy]).trim() : '' };
+  });
+  if (orderBy) {
+    items.sort((a, b) => {
+      if (!a.key !== !b.key) return a.key ? -1 : 1;                 // empty values last
+      const c = a.key.localeCompare(b.key, undefined, { numeric: true, sensitivity: 'base' });
+      return c || a.idx - b.idx;
+    });
+  }
+  const groups = new Map();
+  for (const it of items) { if (!groups.has(it.group)) groups.set(it.group, []); groups.get(it.group).push(it); }
+
+  const changes = [];
+  let kept = 0, otherFormat = 0;
+  const taken = new Set(items.filter(i => i.cur).map(i => i.cur));
+  for (const [g, list] of groups) {
+    if (mode === 'all') {
+      let n = startNum;
+      for (const it of list) { const val = fmt(g, n); n += step; if (it.cur !== val) changes.push({ id: it.id, value: val }); }
+    } else {
+      const re = new RegExp('^' + escRe(head(g)) + '(\\d+)' + escRe(suffix) + '$');
+      let max = null;
+      for (const it of list) {
+        if (!it.cur) continue;
+        kept++;
+        const m = re.exec(it.cur);
+        if (m) { const num = parseInt(m[1], 10); if (max === null || num > max) max = num; } else otherFormat++;
+      }
+      let n = max === null ? startNum : max + step;
+      for (const it of list) {
+        if (it.cur) continue;
+        const val = fmt(g, n); n += step;
+        if (taken.has(val)) return { error: 'ID ' + val + ' is already used by another entry. Use Reallot all.' };
+        taken.add(val);
+        changes.push({ id: it.id, value: val });
+      }
+    }
+  }
+  if (mode === 'all') {
+    const seen = new Set();
+    for (const c of changes) { if (seen.has(c.value)) return { error: 'Duplicate ID generated: ' + c.value }; seen.add(c.value); }
+  }
+  return { changes, kept, otherFormat, total: items.length, withId: items.filter(i => i.cur).length };
+}
+
+async function allotIds(env, req) {
+  if (req.password !== env.ADMIN_PASSWORD) return { success: false, error: 'WRONG_PASSWORD' };
+  const slug = req.slug;
+  const { fields } = await getFormFields(env, slug);
+  const idField = fields.find(f => f.id === req.fieldId && isIdField(f));
+  if (!idField) return { success: false, error: 'Unique ID field not found' };
+
+  const startStr = String(req.start == null ? '1' : req.start).trim();
+  if (!/^\d{1,9}$/.test(startStr)) return { success: false, error: 'Start number must be digits only, e.g. 0001' };
+  const step = Math.floor(Number(req.step || 1));
+  if (!(step >= 1 && step <= 1000)) return { success: false, error: 'Step must be between 1 and 1000' };
+  const okField = id => !id || fields.some(f => f.id === id && !(f.type || '').includes('FILE_UPLOAD') && !isIdField(f));
+  if (!okField(req.orderBy) || !okField(req.restartBy)) return { success: false, error: 'Invalid order/restart field' };
+  const cfg = {
+    fieldId: idField.id,
+    prefix: String(req.prefix || '').slice(0, 30), suffix: String(req.suffix || '').slice(0, 30),
+    startNum: parseInt(startStr, 10), width: startStr.length, step,
+    mode: req.mode === 'all' ? 'all' : 'new',
+    orderBy: req.orderBy || '', restartBy: req.restartBy || '',
+  };
+
+  const { results } = await env.DB.prepare('SELECT id, values_json FROM submissions WHERE slug=? ORDER BY created_at, id').bind(slug).all();
+  const rows = (results || []).map(r => {
+    let values = {};
+    try { values = JSON.parse(r.values_json || '{}'); } catch (e) {}
+    return { id: r.id, values };
+  });
+  const plan = planIdAllotment(rows, cfg);
+  if (plan.error) return { success: false, error: plan.error };
+
+  const dup = await getDupCount(env, slug);
+  const info = {
+    total: plan.total, toAssign: plan.changes.length, withId: plan.withId, kept: plan.kept, otherFormat: plan.otherFormat,
+    first: plan.changes.length ? plan.changes[0].value : '', last: plan.changes.length ? plan.changes[plan.changes.length - 1].value : '',
+    dupGroups: dup.groupCount || 0,
+  };
+  if (req.dryRun) return { success: true, dryRun: true, ...info };
+
+  const safeId = /^[A-Za-z0-9_-]+$/.test(cfg.fieldId);
+  const stmts = plan.changes.map(c => {
+    if (safeId) {
+      return env.DB.prepare('UPDATE submissions SET values_json=json_set(values_json, ?, ?) WHERE id=? AND slug=?')
+        .bind('$."' + cfg.fieldId + '"', c.value, c.id, slug);
+    }
+    const row = rows.find(r => r.id === c.id);
+    return env.DB.prepare('UPDATE submissions SET values_json=? WHERE id=? AND slug=?')
+      .bind(JSON.stringify({ ...row.values, [cfg.fieldId]: c.value }), c.id, slug);
+  });
+  const CHUNK = 50;
+  for (let i = 0; i < stmts.length; i += CHUNK) await env.DB.batch(stmts.slice(i, i + CHUNK));
+  return { success: true, dryRun: false, ...info };
 }
 
 async function getDupCount(env, slug) {
