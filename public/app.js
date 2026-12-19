@@ -607,7 +607,8 @@ function renderFormCards(forms) {
           </div>
         </div>
         <div class="form-card-body">
-          <div class="form-card-title">${f.title}</div>
+          <div class="form-card-title">${afEsc(f.title)}</div>
+          ${(f.def && f.def.description || '').trim() ? `<div class="form-card-desc">${afEsc(f.def.description.trim())}</div>` : ''}
           <div class="form-card-slug">/${f.slug}</div>
           <div class="form-card-meta">
             <span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="margin-right:3px;vertical-align:middle"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>${cnt.toLocaleString()} entr${cnt===1?'y':'ies'}</span>
@@ -1117,6 +1118,7 @@ async function renderFormBuilder(slug, cloneFrom) {
       <div class="builder-section">
         <div class="builder-section-title">Form Fields</div>
         <div id="fields-list" class="fields-list-wrap"></div>
+        <div id="dup-settings"></div>
         <div class="fb-addbar">
           <button type="button" class="fb-add fb-add-main" onclick="addField()">
             <span class="fb-add-ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></span>
@@ -1471,6 +1473,7 @@ const FIELD_TYPES = [
   { val: 'checkbox',  label: 'Checkboxes' },
   { val: 'date',      label: 'Date' },
   { val: 'file',      label: 'File Upload' },
+  { val: 'unique_id', label: 'Unique ID' },
 ];
 
 // structSafeMode is informational only — move/delete each show their own confirm dialog
@@ -1678,6 +1681,7 @@ function toggleFieldExpand(i) {
 
 function updateField(i, key, value) {
   S.editFields[i][key] = value;
+  if (key === 'type' && value === 'unique_id') S.editFields[i].required = false;
   if (key === 'type') renderFieldsList(); // re-render to show/hide choices
   // When dependsOn changes, reset the optionsMap so stale data doesn't carry over
   if (key === 'dependsOn') {
@@ -1697,16 +1701,40 @@ function updateCascadeMap(fieldIdx, parentChoice, rawText) {
   }
 }
 
+// Duplicate check: which fields must ALL match for two entries to count as duplicates.
+function renderDupSettings() {
+  const box = document.getElementById('dup-settings');
+  if (!box) return;
+  const cands = (S.editFields || []).map((f, i) => ({ f, i })).filter(({ f }) => f.type !== 'file' && f.type !== 'unique_id' && (f.title || '').trim());
+  if (cands.length < 2) { box.innerHTML = ''; return; }
+  const chosen = cands.filter(({ f }) => f.dupKey).length;
+  box.innerHTML = `
+    <div class="dupset">
+      <div class="dupset-head">
+        <div class="dupset-title">Duplicate check</div>
+        <div class="dupset-mode">${chosen ? chosen + ' field' + (chosen === 1 ? '' : 's') + ' selected' : 'Default'}</div>
+      </div>
+      <div class="dupset-hint">${chosen
+        ? 'Two entries are duplicates only when <b>all</b> selected fields match.'
+        : 'Default: the first 4 text/number/date fields must match. Tick fields below to choose your own.'}</div>
+      <div class="dupset-chips">
+        ${cands.map(({ f, i }) => `<label class="dupset-chip ${f.dupKey ? 'on' : ''}"><input type="checkbox" ${f.dupKey ? 'checked' : ''} onchange="S.editFields[${i}].dupKey=this.checked;renderDupSettings()">${afEsc(f.title)}</label>`).join('')}
+      </div>
+      ${chosen ? `<button type="button" class="dupset-reset" onclick="S.editFields.forEach(f=>f.dupKey=false);renderDupSettings()">Reset to default</button>` : ''}
+    </div>`;
+}
+
 function renderFieldsList() {
   const list = document.getElementById('fields-list');
   if (!list) return;
+  setTimeout(renderDupSettings, 0);
 
   if (!S.editFields.length) {
     list.innerHTML = `<div class="fb-empty">No fields yet. Use <b>Add field</b> below to start.</div>`;
   } else {
     list.innerHTML = S.editFields.map((f, i) => {
       const needsChoices = ['dropdown', 'radio', 'checkbox'].includes(f.type);
-      const hasOpts = needsChoices || f.type === 'file';   // only these types have extra options to expand
+      const hasOpts = needsChoices || f.type === 'file' || f.type === 'unique_id';   // only these types have extra options to expand
       const typeOpts = FIELD_TYPES.map(t =>
         `<option value="${t.val}" ${f.type === t.val ? 'selected' : ''}>${t.label}</option>`
       ).join('');
@@ -1723,10 +1751,10 @@ function renderFieldsList() {
             <select class="field-type-select" onchange="updateField(${i},'type',this.value)">
               ${typeOpts}
             </select>
-            <button type="button" class="fi-reqbtn ${f.required ? 'on' : ''}" aria-pressed="${f.required ? 'true' : 'false'}"
+            ${f.type === 'unique_id' ? '' : `<button type="button" class="fi-reqbtn ${f.required ? 'on' : ''}" aria-pressed="${f.required ? 'true' : 'false'}"
               title="${f.required ? 'Required — click to make optional' : 'Optional — click to make required'}" onclick="toggleRequired(${i},this)">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 3.5v17M4.6 7.75l14.8 8.5M19.4 7.75L4.6 16.25"/></svg>
-            </button>
+            </button>`}
             <button type="button" class="field-del-btn" onclick="removeField(${i})" title="Delete field">&#215;</button>
             <span class="fi-chev-slot">${hasOpts ? `<svg class="fi-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>` : ''}</span>
           </div>
@@ -1782,6 +1810,7 @@ function renderFieldsList() {
                     oninput="S.editFields[${i}].choices=this.value.split('\\n').map(s=>s.trim()).filter(Boolean)">${(f.choices || []).join('\n')}</textarea>`;
               }
             })() : ''}
+            ${f.type === 'unique_id' ? `<div class="a-hint">Shown disabled on the public form and left blank when people submit. You allot the numbers yourself from the <b>Responses</b> page using the <b>Allot IDs</b> button (prefix, suffix, start and step are set there).</div>` : ''}
             ${f.type === 'file' ? `
               <div class="a-toggle-row" style="margin-top:10px">
                 <span class="a-toggle-label">Enable image crop for this field</span>
@@ -1825,7 +1854,7 @@ function renderFieldsList() {
   renderRenameSection();
 }
 
-function renderRenameSection() { /* removed — rename handled in photo download modal */ }
+function renderRenameSection() { renderDupSettings(); }
 
 async function saveForm(existingSlug) {
   const title  = document.getElementById('b-title').value.trim();
@@ -1849,7 +1878,8 @@ async function saveForm(existingSlug) {
       id: f.id || ('fld_' + (Date.now() + fi)),
       title: f.title.trim(),
       type: f.type.toUpperCase().replace('PARAGRAPH', 'PARAGRAPH_TEXT').replace('DROPDOWN', 'LIST').replace('RADIO', 'MULTIPLE_CHOICE').replace('CHECKBOX', 'CHECKBOX').replace('DATE', 'DATE').replace('FILE', 'FILE_UPLOAD').replace('NUMBER', 'NUMBER').replace('TEXT', 'TEXT'),
-      required: !!f.required,
+      required: f.type === 'unique_id' ? false : !!f.required,
+      dupKey: !!f.dupKey && f.type !== 'file' && f.type !== 'unique_id',
       choices: f.choices || [],
       dependsOn:  f.dependsOn  || '',       // field ID this dropdown depends on
       optionsMap: f.optionsMap || {},       // { parentChoice: [childChoices] }
@@ -2000,6 +2030,7 @@ function renderResponsesView(slug, formDef) {
         <input id="resp-search" placeholder="Search all entries…" value="${S.searchQ}" oninput="adminSearchInput(this.value,'${slug}')">
       </div>
       <span class="resp-stat-pill" id="resp-count-pill">${count} entr${count===1?'y':'ies'}</span>
+      ${fields.some(f => (f.type || '').includes('UNIQUE_ID')) ? `<button class="btn-a btn-primary-a btn-sm-a" id="btn-allot" onclick="openAllotIds('${slug}')">Allot IDs</button>` : ''}
       <button class="btn-a btn-ghost-a btn-sm-a" id="btn-csv" onclick="exportCSV('${slug}')">&#8595; CSV</button>
       <button class="btn-a btn-ghost-a btn-sm-a" id="btn-photos" onclick="showPhotoDownloadModal('${slug}')">&#128247; Download Photos</button>
       <button class="btn-a btn-ghost-a btn-sm-a" onclick="openFormSheet('${slug}')" title="Open Google Sheet">
@@ -2421,10 +2452,17 @@ function adminDupPillHtml(count, slug) {
         No Dups
       </div>`;
 }
-function computeDuplicates(records, fields) {
-  const keyIdx = fields.map((f, i) => ({ f, i }))
-    .filter(o => !['LIST','MULTIPLE_CHOICE','CHECKBOX','FILE_UPLOAD'].some(t => (o.f.type||'').includes(t)))
+// Which field indexes make up the duplicate key (must match the Worker's dupKeyFieldsOf).
+function dupFieldIdx(fields) {
+  const usable = (fields || []).map((f, i) => ({ f, i }))
+    .filter(({ f }) => !(f.type || '').includes('FILE_UPLOAD') && !(f.type || '').includes('UNIQUE_ID'));
+  const chosen = usable.filter(({ f }) => f.dupKey === true);
+  if (chosen.length) return chosen.map(o => o.i);
+  return usable.filter(({ f }) => !['LIST', 'MULTIPLE_CHOICE', 'CHECKBOX'].some(t => (f.type || '').includes(t)))
     .map(o => o.i).slice(0, 4);
+}
+function computeDuplicates(records, fields) {
+  const keyIdx = dupFieldIdx(fields);
   if (!keyIdx.length) return { count: 0, groups: [] };
   const map = {};
   records.forEach(r => {
@@ -2554,6 +2592,7 @@ function openEditRecord(slug, row, answers) {
           return `<div class="edit-form-field">
             <label class="edit-label">${f.title}</label>
             <input class="edit-input" id="ef-${i}" value="${val}"
+              ${(f.type && f.type.includes('UNIQUE_ID')) ? 'disabled title="Allotted from the Allot IDs button" placeholder="Not allotted yet"' : ''}
               ${isDate ? 'type="date"' : ''}
               ${isNum  ? `type="text" inputmode="tel" style="font-family:DM Mono,monospace" oninput="this.value=this.value.replace(/[^0-9+\\-\\s]/g,'')"` : ''}
               ${(!isDate && !isNum) ? 'type="text"' : ''}>
@@ -2860,6 +2899,117 @@ async function fetchAllManagerSubmissions(slug, password) {
     offset += records.length;
   }
   return all;
+}
+
+// ════════════════════════════════════════════════════════
+// ALLOT UNIQUE IDs (admin)
+// ════════════════════════════════════════════════════════
+function openAllotIds(slug) {
+  const fields = (S.currentForm && S.currentForm.def && S.currentForm.def.fields) || [];
+  const idFields = fields.filter(f => (f.type || '').includes('UNIQUE_ID'));
+  if (!idFields.length) return;
+  const plain = fields.filter(f => !(f.type || '').includes('FILE_UPLOAD') && !(f.type || '').includes('UNIQUE_ID'));
+  const memKey = fid => 'fbp_allot_' + slug + '_' + fid;
+  let saved = {};
+  const load = fid => { try { return JSON.parse(localStorage.getItem(memKey(fid)) || '{}'); } catch (e) { return {}; } };
+  saved = load(idFields[0].id);
+
+  const bd = document.createElement('div');
+  bd.className = 'modal-backdrop';
+  bd.innerHTML = `
+    <div class="modal-box allot-box">
+      <div class="allot-title">Allot Unique IDs</div>
+      <div class="allot-sub">Check for duplicate or junk entries first. You can run this again any time to reallot.</div>
+      ${idFields.length > 1 ? `<label class="allot-lbl">ID field</label><select class="a-search" id="al-field">${idFields.map(f => `<option value="${afEsc(f.id)}">${afEsc(f.title)}</option>`).join('')}</select>` : ''}
+      <div class="allot-grid">
+        <div><label class="allot-lbl">Prefix</label><input class="a-search" id="al-prefix" placeholder="e.g. PCT-" maxlength="30" value="${afEsc(saved.prefix || '')}"></div>
+        <div><label class="allot-lbl">Suffix</label><input class="a-search" id="al-suffix" placeholder="e.g. -2026" maxlength="30" value="${afEsc(saved.suffix || '')}"></div>
+        <div><label class="allot-lbl">Start number</label><input class="a-search" id="al-start" placeholder="0001" inputmode="numeric" maxlength="9" value="${afEsc(saved.start || '0001')}"></div>
+        <div><label class="allot-lbl">Step</label><input class="a-search" id="al-step" placeholder="1" inputmode="numeric" maxlength="4" value="${afEsc(saved.step || '1')}"></div>
+      </div>
+      <label class="allot-lbl">Which entries</label>
+      <div class="allot-modes">
+        <label class="allot-mode"><input type="radio" name="al-mode" value="new" ${saved.mode !== 'all' ? 'checked' : ''}><span><b>Allot new</b><small>Only entries without an ID. Continues after the highest number.</small></span></label>
+        <label class="allot-mode"><input type="radio" name="al-mode" value="all" ${saved.mode === 'all' ? 'checked' : ''}><span><b>Reallot all</b><small>Every entry gets a fresh ID from the start number.</small></span></label>
+      </div>
+      <div class="allot-grid">
+        <div><label class="allot-lbl">Order by</label>
+          <select class="a-search" id="al-order"><option value="">Submission time</option>${plain.map(f => `<option value="${afEsc(f.id)}" ${saved.orderBy === f.id ? 'selected' : ''}>${afEsc(f.title)} (A–Z)</option>`).join('')}</select></div>
+        <div><label class="allot-lbl">Restart for each</label>
+          <select class="a-search" id="al-restart"><option value="">Don't restart</option>${plain.map(f => `<option value="${afEsc(f.id)}" ${saved.restartBy === f.id ? 'selected' : ''}>${afEsc(f.title)}</option>`).join('')}</select></div>
+      </div>
+      <div class="allot-hint" id="al-restart-hint" style="display:none">The group value is added after the prefix, e.g. <b>PCT-5A-001</b>, so IDs stay unique.</div>
+      <div class="allot-preview" id="al-preview">Checking…</div>
+      <label class="allot-ack" id="al-ack-wrap" style="display:none"><input type="checkbox" id="al-ack"> I understand existing IDs will change</label>
+      <div class="allot-actions">
+        <button class="btn-a btn-primary-a" id="al-go" disabled>Allot IDs</button>
+        <button class="btn-a btn-ghost-a" id="al-cancel">Cancel</button>
+      </div>
+    </div>`;
+  document.body.appendChild(bd);
+  const $ = id => bd.querySelector('#' + id);
+  const read = () => ({
+    fieldId: idFields.length > 1 ? $('al-field').value : idFields[0].id,
+    prefix: $('al-prefix').value, suffix: $('al-suffix').value,
+    start: $('al-start').value.trim(), step: $('al-step').value.trim() || '1',
+    mode: bd.querySelector('input[name="al-mode"]:checked').value,
+    orderBy: $('al-order').value, restartBy: $('al-restart').value,
+  });
+  let timer = null, seq = 0, ready = false, lastInfo = null;
+
+  const refresh = () => {
+    const v = read();
+    $('al-restart-hint').style.display = v.restartBy ? '' : 'none';
+    ready = false; $('al-go').disabled = true;
+    $('al-preview').textContent = 'Checking…';
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const mine = ++seq;
+      let res;
+      try { res = await apiPost({ action: 'allotIds', slug, password: S.password, dryRun: true, ...v }); }
+      catch (e) { res = { success: false, error: e.message }; }
+      if (mine !== seq || !bd.isConnected) return;
+      if (!res.success) { $('al-preview').innerHTML = `<span class="allot-err">${afEsc(res.error || 'Failed')}</span>`; return; }
+      lastInfo = res;
+      const lines = [];
+      if (!res.total) lines.push('No entries yet.');
+      else if (!res.toAssign) lines.push('Nothing to change. All entries already have these IDs.');
+      else {
+        lines.push(`<b>${res.toAssign}</b> of ${res.total} entries will get an ID.`);
+        lines.push(`First: <code>${afEsc(res.first)}</code> &nbsp; Last: <code>${afEsc(res.last)}</code>`);
+      }
+      if (v.mode === 'new' && res.kept) lines.push(`${res.kept} entries already have an ID and stay as they are.`);
+      if (res.otherFormat) lines.push(`<span class="allot-warn">${res.otherFormat} existing IDs use a different prefix/suffix.</span>`);
+      if (res.dupGroups) lines.push(`<span class="allot-warn">${res.dupGroups} duplicate group${res.dupGroups === 1 ? '' : 's'} still unresolved.</span>`);
+      $('al-preview').innerHTML = lines.join('<br>');
+      const needAck = v.mode === 'all' && res.toAssign > 0 && res.withId > 0;
+      $('al-ack-wrap').style.display = needAck ? '' : 'none';
+      if (!needAck) $('al-ack').checked = false;
+      ready = res.toAssign > 0;
+      $('al-go').disabled = !ready || (needAck && !$('al-ack').checked);
+      $('al-go').textContent = res.toAssign ? `Allot ${res.toAssign} ID${res.toAssign === 1 ? '' : 's'}` : 'Allot IDs';
+    }, 350);
+  };
+  bd.querySelectorAll('input,select').forEach(el => el.addEventListener('input', () => {
+    if (el.id === 'al-field') { saved = load($('al-field').value); }
+    refresh();
+  }));
+  $('al-ack').addEventListener('change', () => { $('al-go').disabled = !ready || !$('al-ack').checked; });
+  $('al-cancel').onclick = () => bd.remove();
+  bd.onclick = e => { if (e.target === bd) bd.remove(); };
+  $('al-go').onclick = async () => {
+    const v = read();
+    $('al-go').disabled = true; $('al-go').textContent = 'Allotting…';
+    try {
+      const res = await apiPost({ action: 'allotIds', slug, password: S.password, dryRun: false, ...v });
+      if (!res.success) { toast(res.error || 'Failed to allot', 'error'); refresh(); return; }
+      try { localStorage.setItem(memKey(v.fieldId), JSON.stringify(v)); } catch (e) {}
+      bd.remove();
+      toast(res.toAssign + ' ID' + (res.toAssign === 1 ? '' : 's') + ' allotted', 'success');
+      renderResponses(slug);
+    } catch (e) { toast('Error: ' + e.message, 'error'); refresh(); }
+  };
+  refresh();
 }
 
 async function exportCSV(slug) {
@@ -4643,6 +4793,9 @@ async function pubEditEntry(row) {
               style="opacity:.6;cursor:not-allowed;background:#f9fafb">
           </div>`;
         }
+        if (ft.includes('UNIQUE_ID')) {
+          return `<div class="pub-edit-field"><label class="pub-edit-label">${f.title} <span style="font-size:.75em;color:#9ca3af">(allotted by admin)</span></label><input type="text" id="pef-${i}" class="pub-edit-input" value="${afEsc(val)}" disabled placeholder="Not allotted yet" style="opacity:.75;cursor:not-allowed;background:#f9fafb"></div>`;
+        }
         return `<div class="pub-edit-field">
           <label class="pub-edit-label">${f.title}</label>
           <input type="text" id="pef-${i}" class="pub-edit-input" value="${val}"
@@ -4973,6 +5126,9 @@ function renderPublicField(f, i) {
       `<label class="form-check-item"><input type="checkbox" id="pf-cb-${i}-${ci}" value="${c}"> ${c}</label>`
     ).join('');
     return `<div class="form-field" id="pf-wrap-${i}">${label}<div class="form-check-group" id="pf-${i}">${items}</div></div>`;
+  }
+  if (type.includes('UNIQUE_ID')) {
+    return `<div class="form-field" id="pf-wrap-${i}"><label class="form-label" for="pf-${i}">${f.title}</label><input class="form-input form-input-auto" id="pf-${i}" type="text" disabled placeholder="Will be allotted later"></div>`;
   }
   if (type.includes('FILE_UPLOAD')) {
     const cropHint = f.cropEnabled
@@ -5861,12 +6017,7 @@ function pubComputeDups(fields, entries) {
   // - Exclude LIST, MULTIPLE_CHOICE, CHECKBOX, FILE_UPLOAD
   // - Use only first 4 fields as key
   // - Compare ALL entries (own + non-own) so cross-device dups are visible
-  const keyIdxs = (fields||[])
-    .map((f,i) => ({f,i}))
-    .filter(({f}) => !['LIST','MULTIPLE_CHOICE','CHECKBOX','FILE_UPLOAD']
-      .some(t => (f.type||'').includes(t)))
-    .map(({i}) => i)
-    .slice(0, 4);
+  const keyIdxs = dupFieldIdx(fields);
   if (!keyIdxs.length) return { groups:[], totalDups:0 };
   const map = {};
   entries.forEach(r => {
@@ -5961,11 +6112,7 @@ function pubNormForCompare(val, fieldType) {
 
 async function pubFindDuplicateMatches(fields) {
   // Match admin logic: exclude choice/file fields, first 4 only
-  const compareIdxs = fields
-    .map((f,i) => ({f,i}))
-    .filter(({f}) => !['LIST','MULTIPLE_CHOICE','CHECKBOX','FILE_UPLOAD']
-      .some(t => (f.type||'').includes(t)))
-    .slice(0, 4);
+  const compareIdxs = dupFieldIdx(fields).map(i => ({ f: fields[i], i }));
 
   if (!compareIdxs.length) return [];
 
