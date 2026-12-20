@@ -85,7 +85,7 @@ function route() {
   }
 }
 window.addEventListener('hashchange', route);
-window.addEventListener('load', route);
+// (no 'load' listener: route() already runs once at the end of this file; a second run on 'load' made every page open fetch the form twice)
 function go(hash) { location.hash = hash; }
 
 // ════════════════════════════════════════════════════════
