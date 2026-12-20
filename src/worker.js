@@ -111,26 +111,28 @@ const BLOCK_MS = 15 * 60 * 1000;
 
 // Returns '' when the password is right, otherwise the error to send.
 // The attempt is recorded BEFORE checking, so parallel guesses also count.
+let _failTableReady = false;
 async function guardPassword(request, env, slug, secret) {
   // Admin session tokens are 64 random hex chars: unguessable, so no rate limit needed.
   if (/^[0-9a-f]{64}$/.test(secret)) return (await isAdminSecret(env, secret)) ? '' : 'SESSION_EXPIRED';
   const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
   const now = Date.now();
-  await env.DB.prepare('CREATE TABLE IF NOT EXISTS auth_fails (id INTEGER PRIMARY KEY AUTOINCREMENT, ip TEXT NOT NULL, at INTEGER NOT NULL)').run();
-  await env.DB.prepare('DELETE FROM auth_fails WHERE at < ?').bind(now - BLOCK_MS).run();
-  const added = await env.DB.prepare('INSERT INTO auth_fails (ip, at) VALUES (?, ?)').bind(ip, now).run();
-  const id = added.meta.last_row_id;
-  const forget = () => env.DB.prepare('DELETE FROM auth_fails WHERE id = ?').bind(id).run();
-
-  const { n } = await env.DB.prepare('SELECT COUNT(*) AS n FROM auth_fails WHERE ip = ?').bind(ip).first();
-  if (n > MAX_FAILS) {
-    await forget();
-    return 'Too many wrong passwords. Try again after 15 minutes.';
+  if (!_failTableReady) {
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS auth_fails (id INTEGER PRIMARY KEY AUTOINCREMENT, ip TEXT NOT NULL, at INTEGER NOT NULL)').run();
+    _failTableReady = true;
   }
+  // 1) Is this IP already blocked?  (a read only — no writes)
+  const { n } = await env.DB.prepare('SELECT COUNT(*) AS n FROM auth_fails WHERE ip = ? AND at > ?').bind(ip, now - BLOCK_MS).first();
+  if (n >= MAX_FAILS) return 'Too many wrong passwords. Try again after 15 minutes.';
+  // 2) Right password → done, nothing is written.
   const ok = !!slug && secret === await getManagerPassword(env, slug);
-  if (!ok) return 'WRONG_PASSWORD';
-  await forget();
-  return '';
+  if (ok) return '';
+  // 3) Wrong password → remember the failure (and tidy up old ones).
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM auth_fails WHERE at < ?').bind(now - BLOCK_MS),
+    env.DB.prepare('INSERT INTO auth_fails (ip, at) VALUES (?, ?)').bind(ip, now)
+  ]);
+  return 'WRONG_PASSWORD';
 }
 
 async function verifyAdmin(req, env) {
@@ -357,19 +359,34 @@ function rowToForm(row) {
       description: row.description, fields,
       renameFieldId: row.rename_field_id, logoText: row.logo_text,
       accentColor: row.accent_color, hideBranding: !!row.hide_branding,
-      publicMode: !!row.public_mode,
+      publicMode: false,   // Public Mode was removed — every form is private
     },
     locked: !!row.locked, count: row.submission_count, createdAt: row.created_at,
   };
 }
 
+// One-time, automatic upgrade of the database (safe to run more than once, nothing to do by hand):
+//  • forms.last_entry_at  — remembered at submit time, so the dashboard no longer scans every submission
+//  • drops idx_sub_slug   — redundant (idx_sub_slug_id already covers "all rows of a form"); one fewer write per submit
+let _schemaReady = false;
+async function ensureSchema(env) {
+  if (_schemaReady) return;
+  const info = await env.DB.prepare('PRAGMA table_info(forms)').all();
+  if (!(info.results || []).some(c => c.name === 'last_entry_at')) {
+    try {
+      await env.DB.prepare("ALTER TABLE forms ADD COLUMN last_entry_at TEXT NOT NULL DEFAULT ''").run();
+      await env.DB.prepare("UPDATE forms SET last_entry_at = COALESCE((SELECT MAX(created_at) FROM submissions s WHERE s.slug = forms.slug), '')").run();
+    } catch (e) { /* another request added it first */ }
+    try { await env.DB.prepare('DROP INDEX IF EXISTS idx_sub_slug').run(); } catch (e) {}
+  }
+  _schemaReady = true;
+}
+
 async function getForms(env, password) {
   if (!password || !(await isAdminSecret(env, password))) return { success: false, error: 'Invalid password' };
+  await ensureSchema(env);
   const { results } = await env.DB.prepare('SELECT * FROM forms ORDER BY created_at DESC').all();
-  const last = await env.DB.prepare('SELECT slug, MAX(created_at) AS last_at FROM submissions GROUP BY slug').all();
-  const lastBySlug = {};
-  for (const r of (last.results || [])) lastBySlug[r.slug] = r.last_at;
-  const forms = (results || []).map(rowToForm).map(f => ({ ...f, lastEntryAt: lastBySlug[f.slug] || '' }));
+  const forms = (results || []).map(r => ({ ...rowToForm(r), lastEntryAt: r.last_entry_at || '' }));
   return { success: true, forms };
 }
 
@@ -402,7 +419,7 @@ async function createForm(env, req) {
   `).bind(
     slug, req.title || slug, req.description || '', JSON.stringify(req.fields || []),
     req.renameFieldId || '', req.logoText || '', req.accentColor || '#2563eb',
-    req.hideBranding ? 1 : 0, req.publicMode ? 1 : 0, req.managerPassword || '', new Date().toISOString()
+    req.hideBranding ? 1 : 0, 0, req.managerPassword || '', new Date().toISOString()
   ).run();
 
   return { success: true, slug };
@@ -421,7 +438,7 @@ async function updateForm(env, req) {
     logo_text: req.logoText !== undefined ? req.logoText : row.logo_text,
     accent_color: req.accentColor !== undefined ? req.accentColor : row.accent_color,
     hide_branding: req.hideBranding !== undefined ? (req.hideBranding ? 1 : 0) : row.hide_branding,
-    public_mode: req.publicMode !== undefined ? (req.publicMode ? 1 : 0) : row.public_mode,
+    public_mode: 0,
     manager_password: req.managerPassword !== undefined ? String(req.managerPassword || '') : row.manager_password,
   };
 
@@ -568,7 +585,7 @@ async function getFormFields(env, slug) {
   if (!row) return { fields: [], publicMode: false };
   let fields = [];
   try { fields = JSON.parse(row.fields_json || '[]'); } catch (e) {}
-  return { fields, publicMode: !!row.public_mode };
+  return { fields, publicMode: false };
 }
 
 async function getSubmissions(env, slug, deviceId, offset, limit) {
@@ -583,7 +600,7 @@ async function getSubmissions(env, slug, deviceId, offset, limit) {
   const headers = fields.map(f => f.title);
   const total = formRow.submission_count;
 
-  if (formRow.public_mode) {
+  if (false) {   // Public Mode removed — private behaviour only
     const { results } = await env.DB.prepare(
       'SELECT * FROM submissions WHERE slug = ? ORDER BY id DESC LIMIT ? OFFSET ?'
     ).bind(slug, limit + 1, offset).all();
@@ -713,15 +730,18 @@ async function submitRecord(env, slug, valuesObj, deviceId) {
   const dupKey = computeDupKey(fields, cleanValues);
   const now = new Date().toISOString();
 
-  const res = await env.DB.prepare(
-    'INSERT INTO submissions (slug, device_id, values_json, dup_key, created_at) VALUES (?,?,?,?,?)'
-  ).bind(slug, deviceId || '', JSON.stringify(cleanValues || {}), dupKey, now).run();
+  await ensureSchema(env);
+  // One round trip: add the entry, bump the counter + last-entry time, and read the new total back.
+  const [ins, upd] = await env.DB.batch([
+    env.DB.prepare('INSERT INTO submissions (slug, device_id, values_json, dup_key, created_at) VALUES (?,?,?,?,?)')
+      .bind(slug, deviceId || '', JSON.stringify(cleanValues || {}), dupKey, now),
+    env.DB.prepare('UPDATE forms SET submission_count = submission_count + 1, last_entry_at = ? WHERE slug = ? RETURNING submission_count')
+      .bind(now, slug)
+  ]);
+  const newId = ins.meta.last_row_id;
+  const updRow = (upd.results || [])[0];
 
-  const newId = res.meta.last_row_id;
-  await env.DB.prepare('UPDATE forms SET submission_count = submission_count + 1 WHERE slug = ?').bind(slug).run();
-  const totalRow = await env.DB.prepare('SELECT submission_count FROM forms WHERE slug=?').bind(slug).first();
-
-  return { success: true, row: newId, total: totalRow ? totalRow.submission_count : 0 };
+  return { success: true, row: newId, total: updRow ? updRow.submission_count : 0 };
 }
 
 async function updateRecord(env, slug, row, valuesObj, password, deviceId) {
@@ -733,8 +753,8 @@ async function updateRecord(env, slug, row, valuesObj, password, deviceId) {
   }
 
   if (!isAdmin && !isManager) {
-    const formRow = await env.DB.prepare('SELECT locked, public_mode FROM forms WHERE slug=?').bind(slug).first();
-    const isPublicMode = !!(formRow && formRow.public_mode);
+    const formRow = await env.DB.prepare('SELECT locked FROM forms WHERE slug=?').bind(slug).first();
+    const isPublicMode = false;
     if (!isPublicMode && ALLOW_PUBLIC_EDIT) {
       const sub = await env.DB.prepare('SELECT device_id FROM submissions WHERE id=? AND slug=?').bind(row, slug).first();
       if (!sub || !deviceId || sub.device_id !== deviceId) return { success: false, error: 'You can only edit your own entries.' };
@@ -778,8 +798,7 @@ async function deleteRecord(env, slug, row, password, deviceId) {
   }
 
   if (!isAdmin && !isManager) {
-    const formRow = await env.DB.prepare('SELECT public_mode FROM forms WHERE slug=?').bind(slug).first();
-    const isPublicMode = !!(formRow && formRow.public_mode);
+    const isPublicMode = false;
     if (!isPublicMode && ALLOW_PUBLIC_EDIT) {
       const sub = await env.DB.prepare('SELECT device_id FROM submissions WHERE id=? AND slug=?').bind(row, slug).first();
       if (!sub || !deviceId || sub.device_id !== deviceId) return { success: false, error: 'You can only delete your own entries.' };
