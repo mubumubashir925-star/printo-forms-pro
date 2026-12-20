@@ -3974,7 +3974,7 @@ function renderPubEntriesPanel() {
       return true;
     });
     // Pin own entries to top
-    entries = [
+    if (!_pubManagerMode) entries = [
       ...entries.filter(r => r.isOwn),
       ...entries.filter(r => !r.isOwn)
     ];
@@ -4507,7 +4507,7 @@ async function submitManagerPassword() {
 
   try {
     // Verify by attempting to fetch first page — server checks password
-    const res = await api({ action: 'getManagerSubmissions', slug: _pubSlug, managerPassword: pwd, offset: 0, limit: 50 });
+    const res = await api({ action: 'getManagerSubmissions', slug: _pubSlug, managerPassword: pwd, offset: 0, limit: 50, deviceId: getDeviceId() });
 
     if (res.success && res.isManagerMode) {
       // Password correct — store in sessionStorage and activate manager mode
@@ -4583,7 +4583,7 @@ async function loadMoreMgrEntries() {
   if (btn) { btn.disabled = true; btn.textContent = 'Loading…'; }
   const pwd = sessionStorage.getItem('fbp_mgr_' + _pubSlug) || '';
   try {
-    const res = await api({ action: 'getManagerSubmissions', slug: _pubSlug, managerPassword: pwd, offset: _pubMgrOffset, limit: 50 });
+    const res = await api({ action: 'getManagerSubmissions', slug: _pubSlug, managerPassword: pwd, offset: _pubMgrOffset, limit: 50, deviceId: getDeviceId() });
     if (res.success && res.isManagerMode) {
       const existing = new Set(_pubMgrEntries.map(r => r.row));
       (res.records || []).forEach(r => { if (!existing.has(r.row)) _pubMgrEntries.push(r); });
@@ -4604,7 +4604,7 @@ async function loadMoreMgrEntries() {
 function tryRestoreManagerSession(slug) {
   const pwd = sessionStorage.getItem('fbp_mgr_' + slug);
   if (!pwd) return;
-  api({ action: 'getManagerSubmissions', slug, managerPassword: pwd, offset: 0, limit: 50 })
+  api({ action: 'getManagerSubmissions', slug, managerPassword: pwd, offset: 0, limit: 50, deviceId: getDeviceId() })
     .then(res => {
       if (res.success && res.isManagerMode) {
         _pubManagerMode = true;
@@ -5214,7 +5214,7 @@ async function refreshMgrEntries() {
   const pwd = sessionStorage.getItem('fbp_mgr_' + _pubSlug) || '';
   if (!pwd) return;
   try {
-    const res = await api({ action: 'getManagerSubmissions', slug: _pubSlug, managerPassword: pwd, offset: 0, limit: 50 });
+    const res = await api({ action: 'getManagerSubmissions', slug: _pubSlug, managerPassword: pwd, offset: 0, limit: 50, deviceId: getDeviceId() });
     if (res.success && res.isManagerMode) {
       _pubMgrEntries = res.records || [];
       _pubMgrOffset  = _pubMgrEntries.length;
@@ -6193,7 +6193,7 @@ async function fetchPublicDuplicates() {
       data.groups.forEach(g => g.forEach(item => { if (!rowMap[item.row]) missing.push(item.row); }));
       if (missing.length) {
         try {
-          const miss = await api({ action: 'getRecordsByRows', slug: _pubSlug, managerPassword: pwd, rows: missing });
+          const miss = await api({ action: 'getRecordsByRows', slug: _pubSlug, managerPassword: pwd, rows: missing, deviceId: getDeviceId() });
           if (miss.success) (miss.records || []).forEach(r => { rowMap[r.row] = r; });
         } catch(e) {}
       }
@@ -6206,7 +6206,7 @@ async function fetchPublicDuplicates() {
         const entry = rowMap[item.row] || { row: item.row, answers: [], isOwn: item.isOwn };
         // Manager view must NOT inherit the server's "not your device" flag —
         // that flag is what made every non-own duplicate render as a blurred "Private" card.
-        return { ...entry, isOwn: _pubManagerMode ? true : item.isOwn };
+        return { ...entry, isOwn: (typeof entry.isOwn === 'boolean' && entry.answers && entry.answers.length) ? entry.isOwn : !!item.isOwn };
       })
     );
     return { groups, totalDups: data.totalDups };
@@ -6225,7 +6225,7 @@ function pubComputeDups(fields, entries) {
   if (!keyIdxs.length) return { groups:[], totalDups:0 };
   const map = {};
   entries.forEach(r => {
-    if (!r.isOwn) return; // non-own entries have blank text fields — can't compare
+    if (!r.isOwn && !r.isManagerEntry) return; // non-own entries have blank text fields — can't compare (manager entries are full)
     const k = keyIdxs.map(i => pubNormForCompare(r.answers[i]||'', (fields[i]||{}).type||'')).join('|');
     if (!k.replace(/\|/g,'')) return;
     if (!map[k]) map[k] = [];
@@ -6327,11 +6327,12 @@ async function pubFindDuplicateMatches(fields) {
 
   // Own-device matches (instant, local)
   const ownMatches = _pubEntries.filter(r => {
+    if (!r.isOwn) return false;   // other devices' rows (public mode) come from the server check below as "not yours"
     return compareIdxs.every(({f,i}, ci) => {
       const stored = pubNormForCompare(r.answers[i] || '', f.type);
       return stored === curVals[ci];
     });
-  }).map(r => ({ ...r, isOwn: true }));
+  });
 
   // Cross-device matches (server-side, full details for this one-time check)
   let otherMatches = [];
