@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS forms (
   manager_password  TEXT NOT NULL DEFAULT '',
   locked            INTEGER NOT NULL DEFAULT 0,
   submission_count  INTEGER NOT NULL DEFAULT 0,   -- stored counter: bulk SQL inserts must update it manually
+  last_entry_at     TEXT NOT NULL DEFAULT '',     -- time of the newest entry (set on every submit; the dashboard reads this)
   drive_folder_id   TEXT NOT NULL DEFAULT '',
   created_at        TEXT NOT NULL
 );
@@ -31,7 +32,8 @@ CREATE TABLE IF NOT EXISTS submissions (
   created_at   TEXT NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS idx_sub_slug         ON submissions(slug);
+-- (idx_sub_slug was removed: idx_sub_slug_id below already covers "all rows of a form")
+DROP INDEX IF EXISTS idx_sub_slug;
 CREATE INDEX IF NOT EXISTS idx_sub_slug_device  ON submissions(slug, device_id);
 CREATE INDEX IF NOT EXISTS idx_sub_slug_dupkey  ON submissions(slug, dup_key);
 CREATE INDEX IF NOT EXISTS idx_sub_slug_id      ON submissions(slug, id);
