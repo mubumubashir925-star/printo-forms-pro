@@ -3576,16 +3576,15 @@ let _mgrPwdLockTimer  = null;
 let _mgrPwdSecsLeft   = 0;
 
 // ── Manager button labels ───────────────────────────────
-const MGR_LOCK_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>';
-const MGR_IN_LABEL  = MGR_LOCK_SVG + ' Manager sign in';
-const MGR_OUT_LABEL = MGR_LOCK_SVG + ' Manager view ✓ · Exit';
+const MGR_IN_LABEL  = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>';
+const MGR_OUT_LABEL = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>';   // open lock = manager view is on
 
 // Switch the page between the normal screen and the manager screen
 function pubApplyManagerUI(on, keepTab) {
   const btn = document.getElementById('pub-mgr-btn');
-  if (btn) { btn.innerHTML = on ? MGR_OUT_LABEL : MGR_IN_LABEL; btn.classList.toggle('on', !!on); }
+  if (btn) { btn.innerHTML = on ? MGR_OUT_LABEL : MGR_IN_LABEL; btn.classList.toggle('on', !!on); btn.title = on ? 'Exit manager view' : 'Manager'; }
   pubUpdateTabs();
-  if (on) { updateCountBadges(); if (!keepTab) pubSwitchTab('entries'); }
+  if (on) { renderMyEntries(); updateCountBadges(); if (!keepTab) pubSwitchTab('entries'); }
   else    { pubSwitchTab('form'); }
 }
 
@@ -3711,6 +3710,7 @@ function renderMyEntries() {
   pubUpdateTabs();
   const box = document.getElementById('pub-my-entries');
   if (!box) return;
+  if (_pubManagerMode) { box.innerHTML = ''; return; }   // manager sees everything in the Entries tab (same card ids must not exist twice)
   const n = _pubEntries.length;
   if (!n) { box.innerHTML = ''; return; }
   const f = myeFiltered();
@@ -3741,10 +3741,6 @@ function renderFormUI(slug, formDef) {
         <div class="form-logo" style="background:${accent}20;border:1px solid ${accent}40">${formDef.title.charAt(0).toUpperCase()}</div>
         <div class="form-title">${formDef.title}</div>
         ${desc ? `<div class="form-desc">${desc}</div>` : ''}
-      </div>
-
-      <div class="pub-mgr-row">
-        <button type="button" class="pub-mgr-btn" id="pub-mgr-btn" onclick="openManagerSignIn()">${MGR_IN_LABEL}</button>
       </div>
 
       ${locked ? `<div class="form-locked-notice" style="display:flex;align-items:center;gap:10px">
@@ -3804,6 +3800,9 @@ function renderFormUI(slug, formDef) {
       ${!((formDef.def && formDef.def.hideBranding)) ? `
 <div class="form-footer">Powered by <strong>Printo Cards &amp; Technologies</strong></div>
 ` : ''}
+      <div class="pub-mgr-row">
+        <button type="button" class="pub-mgr-btn" id="pub-mgr-btn" onclick="openManagerSignIn()" title="Manager" aria-label="Manager">${MGR_IN_LABEL}</button>
+      </div>
     </div>`;
 
   // Attach crop-based file handlers
@@ -4557,9 +4556,9 @@ function toggleManagerPwdVisibility() {
 
 // ── Manager Sign In modal ────────────────────────────────
 function openManagerSignIn() {
-  // If already in manager mode, offer to exit
+  // Already signed in → the lock icon exits manager view
   if (_pubManagerMode) {
-    if (confirm('Exit Manager View and return to normal view?')) {
+    confirm('Exit Manager View?', 'You will go back to the normal view. Sign in again to see all entries.', () => {
       _pubManagerMode = false;
       _pubMgrEntries  = [];
       _pubMgrOffset   = 0;
@@ -4571,7 +4570,8 @@ function openManagerSignIn() {
       _pubDateFilter  = { type: null, from: null, to: null };
       sessionStorage.removeItem('fbp_mgr_' + _pubSlug);
       pubApplyManagerUI(false);
-    }
+      renderMyEntries();   // the person's own entries come back
+    }, false, 'Exit', 'Stay');
     return;
   }
 
@@ -4905,7 +4905,8 @@ function buildPubEntryCardHTML(r) {
 }
 
 function togglePecExpand(row) {
-  const card = document.getElementById('pec-' + row);
+  // pick the card that is actually on screen
+  const card = [...document.querySelectorAll('[id="pec-' + row + '"]')].find(c => c.offsetParent !== null) || document.getElementById('pec-' + row);
   if (!card) return;
   const isOpen = card.classList.contains('expanded');
   // Cards open/close independently so several can stay open side by side for comparison

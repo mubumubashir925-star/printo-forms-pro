@@ -2375,3 +2375,11 @@ body.fi-no-select{user-select:none;-webkit-user-select:none;cursor:grabbing}
 .mye-sync:disabled{opacity:.5;cursor:not-allowed}
 .form-page[data-theme="dark"] .mye-title{color:#e5e7eb}
 .form-page[data-theme="dark"] .mye-sync,.form-page[data-theme="dark"] .mye-more{background:#1e2230;border-color:rgba(255,255,255,.1);color:#c4c9d8}
+
+/* manager lock: just a small icon under the footer */
+.pub-mgr-row{justify-content:center;margin:4px 0 22px}
+.pub-mgr-btn{width:30px;height:30px;padding:0;justify-content:center;border-radius:50%;background:transparent;border-color:transparent;color:#9ca3af;opacity:.55}
+.pub-mgr-btn:hover{opacity:1;background:transparent}
+.pub-mgr-btn.on{opacity:1;background:#ecfdf5;border-color:#a7f3d0;color:#047857}
+.form-page[data-theme="dark"] .pub-mgr-btn{background:transparent;border-color:transparent;color:#6b7280}
+.form-page[data-theme="dark"] .pub-mgr-btn.on{background:rgba(16,185,129,.12);border-color:rgba(16,185,129,.35);color:#6ee7b7}
