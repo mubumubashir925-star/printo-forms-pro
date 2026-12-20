@@ -71,8 +71,8 @@ export default {
         case 'toggleLock':           result = await toggleLock(env, req.slug, req.locked, req.password); break;
         case 'getFormStats':         result = await getFormStats(env, req.slug); break;
         case 'getSubmissions':       result = await getSubmissions(env, req.slug, req.deviceId, req.offset, req.limit); break;
-        case 'getManagerSubmissions':result = await getManagerSubmissions(env, req.slug, req.managerPassword, req.offset, req.limit); break;
-        case 'getRecordsByRows':     result = await getRecordsByRows(env, req.slug, req.managerPassword, req.rows); break;
+        case 'getManagerSubmissions':result = await getManagerSubmissions(env, req.slug, req.managerPassword, req.offset, req.limit, req.deviceId); break;
+        case 'getRecordsByRows':     result = await getRecordsByRows(env, req.slug, req.managerPassword, req.rows, req.deviceId); break;
         case 'searchSubmissions':    result = await searchSubmissions(env, req.slug, req.query, req.deviceId, req.password); break;
         case 'submitRecord':         result = await submitRecord(env, req.slug, req.values, req.deviceId); break;
         case 'updateRecord':         result = await updateRecord(env, req.slug, req.row, req.values, req.password, req.deviceId); break;
@@ -610,7 +610,7 @@ async function getSubmissions(env, slug, deviceId, offset, limit) {
   return { success: true, records, headers, total, ownCount: ownCountRow ? ownCountRow.n : 0, hasMore };
 }
 
-async function getManagerSubmissions(env, slug, managerPassword, offset, limit) {
+async function getManagerSubmissions(env, slug, managerPassword, offset, limit, deviceId) {
   if (!slug) return { success: false, error: 'No slug' };
   if (!managerPassword) return { success: false, error: 'WRONG_PASSWORD' };
 
@@ -636,7 +636,8 @@ async function getManagerSubmissions(env, slug, managerPassword, offset, limit) 
   ).bind(slug, limit + 1, offset).all();
   const hasMore = results.length > limit;
   const page = results.slice(0, limit);
-  const records = page.map(r => ({ ...recordFromRow(r, fields, true), isManagerEntry: true }));
+  // isOwn is the REAL ownership (this device submitted it). isManagerEntry only says "full data, not blurred".
+  const records = page.map(r => ({ ...recordFromRow(r, fields, !!(deviceId && r.device_id === deviceId)), isManagerEntry: true }));
   return { success: true, records, headers, total, hasMore, isManagerMode: true };
 }
 
@@ -644,7 +645,7 @@ async function getManagerSubmissions(env, slug, managerPassword, offset, limit) 
 // rows). Used by the admin "Duplicate Entries" popup: the page only has the
 // newest ~50 entries loaded, while duplicate groups can contain older rows —
 // those used to show up as blank cards because their data was never fetched.
-async function getRecordsByRows(env, slug, managerPassword, rows) {
+async function getRecordsByRows(env, slug, managerPassword, rows, deviceId) {
   if (!slug) return { success: false, error: 'No slug' };
   if (!managerPassword) return { success: false, error: 'WRONG_PASSWORD' };
 
@@ -663,7 +664,7 @@ async function getRecordsByRows(env, slug, managerPassword, rows) {
   const { results } = await env.DB.prepare(
     `SELECT * FROM submissions WHERE slug = ? AND id IN (${ph})`
   ).bind(slug, ...ids).all();
-  const records = (results || []).map(r => ({ ...recordFromRow(r, fields, true), isManagerEntry: true }));
+  const records = (results || []).map(r => ({ ...recordFromRow(r, fields, !!(deviceId && r.device_id === deviceId)), isManagerEntry: true }));
   return { success: true, records };
 }
 
