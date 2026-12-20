@@ -2346,3 +2346,32 @@ body.fi-no-select{user-select:none;-webkit-user-select:none;cursor:grabbing}
 .form-page[data-theme="dark"] .pec-no-photo{background-color:#1e2535;--ph-ic:#556079}
 .admin-wrap .pec-no-photo{background-color:#2a3040;--ph-ic:#5d687f}
 .admin-wrap[data-theme="light"] .pec-no-photo{background-color:#e6e9ef;--ph-ic:#a3acba}
+
+/* ── Public form: manager button, pins, "Your entries" ───────────── */
+.pub-mgr-row{width:100%;max-width:600px;display:flex;justify-content:flex-end;margin:-8px 0 14px}
+.pub-mgr-btn{display:inline-flex;align-items:center;gap:6px;padding:7px 13px;border-radius:100px;font-size:.76em;font-weight:700;cursor:pointer;
+  border:1px solid #e5e7eb;background:#fff;color:#4b5563;font-family:'Plus Jakarta Sans',sans-serif;transition:all .15s ease}
+.pub-mgr-btn:hover{border-color:var(--form-acc,#2563eb);color:var(--form-acc,#2563eb)}
+.pub-mgr-btn.on{background:#ecfdf5;border-color:#a7f3d0;color:#047857}
+.form-page[data-theme="dark"] .pub-mgr-btn{background:#1e2230;border-color:rgba(255,255,255,.1);color:#c4c9d8}
+.form-page[data-theme="dark"] .pub-mgr-btn.on{background:rgba(16,185,129,.12);border-color:rgba(16,185,129,.35);color:#6ee7b7}
+
+.pf-tip{font-size:.72em;color:#9ca3af;margin:-4px 0 16px;line-height:1.45}
+.form-page[data-theme="dark"] .pf-tip{color:#6b7280}
+#pub-form .form-label{display:flex;align-items:center;gap:6px}
+.pf-pin{margin-left:auto;display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:8px;
+  border:1px solid transparent;background:transparent;color:#b6bcc8;cursor:pointer;padding:0;transition:all .15s ease}
+.pf-pin:hover{color:var(--form-acc,#2563eb)}
+.pf-pin.on{background:var(--form-acc,#2563eb);color:#fff;transform:rotate(-20deg)}
+.form-page[data-theme="dark"] .pf-pin{color:#5b6477}
+.form-page[data-theme="dark"] .pf-pin.on{color:#fff}
+
+.mye-wrap{margin-top:28px}
+.mye-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+.mye-title{font-size:.95em;font-weight:800;color:#111827}
+.mye-count{color:#9ca3af;font-weight:700}
+.mye-sync,.mye-more{padding:7px 14px;border-radius:100px;font-size:.78em;font-weight:700;cursor:pointer;border:1px solid #e5e7eb;
+  background:#fff;color:#4b5563;font-family:'Plus Jakarta Sans',sans-serif}
+.mye-sync:disabled{opacity:.5;cursor:not-allowed}
+.form-page[data-theme="dark"] .mye-title{color:#e5e7eb}
+.form-page[data-theme="dark"] .mye-sync,.form-page[data-theme="dark"] .mye-more{background:#1e2230;border-color:rgba(255,255,255,.1);color:#c4c9d8}

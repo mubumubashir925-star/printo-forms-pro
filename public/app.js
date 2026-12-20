@@ -1263,15 +1263,7 @@ async function renderFormBuilder(slug, cloneFrom) {
   </label>
 </div>
 <div class="a-hint">If checked, "Powered by Printo Cards &amp; Technologies" will be hidden on the public form.</div>
-		  <div class="a-toggle-row" style="margin-top:14px">
-  <span class="a-toggle-label">Public Mode</span>
-  <label class="toggle">
-    <input type="checkbox" id="b-public-mode"
-      ${(src && src.def && src.def.publicMode) ? 'checked' : ''}>
-    <span class="toggle-track"></span>
-  </label>
-</div>
-<div class="a-hint">All entries visible to everyone. Anyone can edit or delete any entry without device verification.</div>
+
 
           <div style="margin-top:16px;padding:14px;background:rgba(99,102,241,.06);border:1px solid rgba(99,102,241,.18);border-radius:10px">
             <label class="a-label" style="color:#818cf8;margin-bottom:6px;display:flex;align-items:center;gap:6px">
@@ -2068,7 +2060,6 @@ async function saveForm(existingSlug) {
     renameFieldId: '',
     accentColor: accent,
     hideBranding: hideBranding,
-    publicMode:   document.getElementById('b-public-mode').checked,
     ...((S.mgrPwdKnown || ((document.getElementById('b-manager-pwd') || {}).value || '').trim())
       ? { managerPassword: ((document.getElementById('b-manager-pwd') || {}).value || '').trim() }
       : {}  // field couldn't be prefilled → empty = keep the existing password
@@ -3584,6 +3575,156 @@ let _pubMgrEntries    = [];
 let _mgrPwdLockTimer  = null;
 let _mgrPwdSecsLeft   = 0;
 
+// ── Manager button labels ───────────────────────────────
+const MGR_LOCK_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>';
+const MGR_IN_LABEL  = MGR_LOCK_SVG + ' Manager sign in';
+const MGR_OUT_LABEL = MGR_LOCK_SVG + ' Manager view ✓ · Exit';
+
+// Switch the page between the normal screen and the manager screen
+function pubApplyManagerUI(on, keepTab) {
+  const btn = document.getElementById('pub-mgr-btn');
+  if (btn) { btn.innerHTML = on ? MGR_OUT_LABEL : MGR_IN_LABEL; btn.classList.toggle('on', !!on); }
+  pubUpdateTabs();
+  if (on) { updateCountBadges(); if (!keepTab) pubSwitchTab('entries'); }
+  else    { pubSwitchTab('form'); }
+}
+
+// ── "Pin" a field: its value stays after submit (for people adding many entries) ──
+const PIN_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 3h6l-1 7 3 3v2H7v-2l3-3-1-7z"/></svg>';
+function pubPinned() {
+  try { return new Set(JSON.parse(localStorage.getItem('fbp_pins_' + _pubSlug) || '[]')); } catch (e) { return new Set(); }
+}
+function pubSetPinned(set) {
+  try { localStorage.setItem('fbp_pins_' + _pubSlug, JSON.stringify([...set])); } catch (e) {}
+}
+function pubInjectPins() {
+  const pins = pubPinned();
+  let n = 0;
+  (_pubFields || []).forEach((f, i) => {
+    const t = (f.type || '').toUpperCase();
+    if (t.includes('FILE_UPLOAD') || t.includes('UNIQUE_ID')) return;
+    const label = document.querySelector('#pf-wrap-' + i + ' .form-label');
+    if (!label) return;
+    n++;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'pf-pin' + (pins.has(f.id) ? ' on' : '');
+    b.title = 'Keep this value for the next entry';
+    b.setAttribute('aria-label', 'Keep this value for the next entry');
+    b.innerHTML = PIN_SVG;
+    b.onclick = e => { e.preventDefault(); e.stopPropagation(); pubTogglePin(f.id, b); };
+    label.appendChild(b);
+  });
+  const tip = document.getElementById('pf-tip');
+  if (tip && n < 2) tip.remove();
+}
+function pubTogglePin(fid, btn) {
+  const s2 = pubPinned();
+  if (s2.has(fid)) s2.delete(fid); else s2.add(fid);
+  pubSetPinned(s2);
+  btn.classList.toggle('on', s2.has(fid));
+}
+// After a submit: bring the form back to the top; if the person pinned fields, jump to the first empty one
+function pubAfterSubmitFocus(fields) {
+  const pins = pubPinned();
+  const card = document.getElementById('pub-form');
+  if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if (!pins.size) return;
+  const idx = fields.findIndex((f, i) => {
+    const el = document.getElementById('pf-' + i);
+    return el && !pins.has(f.id) && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') &&
+           !['file', 'hidden', 'checkbox'].includes(el.type);
+  });
+  if (idx >= 0) setTimeout(() => { try { document.getElementById('pf-' + idx).focus({ preventScroll: true }); } catch (e) {} }, 400);
+}
+
+// ── "Your entries" for normal users ─────────────────────
+// Kept on THIS device. Opening the form costs no request; the list only changes
+// when this person submits / edits / deletes, or taps Sync.
+const MYE_STEP = 20;
+let _myeShown = MYE_STEP;
+let _myeLastSync = 0;
+function myeSig() { return (_pubFields || []).map(f => f.id).join('|'); }
+function myeSave() {
+  try {
+    localStorage.setItem('fbp_mye_' + _pubSlug, JSON.stringify({
+      sig: myeSig(),
+      recs: _pubEntries.map(r => ({ row: r.row, timestamp: r.timestamp, answers: r.answers }))
+    }));
+  } catch (e) {}
+}
+async function initMyEntries(slug) {
+  let cache = null;
+  try { cache = JSON.parse(localStorage.getItem('fbp_mye_' + slug) || 'null'); } catch (e) {}
+  if (cache && cache.sig === myeSig() && Array.isArray(cache.recs)) {
+    _pubEntries = cache.recs.map(r => ({ ...r, isOwn: true }));
+    _pubEntriesLoaded = true;
+    renderMyEntries();
+    return;
+  }
+  // No saved copy. A brand-new visitor has nothing to fetch (0 requests).
+  // Someone who submitted from this device before (or the fields changed) syncs once.
+  if (!getDeviceOwnedRows(slug).length && !cache) { _pubEntries = []; renderMyEntries(); return; }
+  try { await syncMyEntries(); } catch (e) { _pubEntries = []; renderMyEntries(); }
+}
+async function syncMyEntries() {
+  const all = [];
+  let offset = 0;
+  for (let page = 0; page < 10; page++) {
+    const res = await api({ action: 'getSubmissions', slug: _pubSlug, deviceId: getDeviceId(), offset, limit: 1000 });
+    if (!res || !res.success) throw new Error((res && res.error) || 'Could not load your entries');
+    const recs = res.records || [];
+    recs.forEach(r => all.push({ ...r, isOwn: true }));
+    offset += recs.length;
+    if (typeof res.total === 'number') _pubTotal = res.total;
+    if (!res.hasMore || !recs.length) break;
+  }
+  _pubEntries = all;
+  _pubEntriesLoaded = true;
+  _myeLastSync = Date.now();
+  myeSave();
+  renderMyEntries();
+}
+async function myeManualSync() {
+  const btn = document.getElementById('mye-sync-btn');
+  if (Date.now() - _myeLastSync < 20000) { toast('Already up to date', 'success'); return; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Syncing…'; }
+  try { await syncMyEntries(); toast('Your entries are up to date', 'success'); }
+  catch (e) { toast(e.message || 'Sync failed', 'error'); if (btn) { btn.disabled = false; btn.innerHTML = '↻ Sync'; } }
+}
+function myeShowMore() { _myeShown += MYE_STEP; renderMyEntries(); }
+let _myeQuery = '';
+function myeFiltered() {
+  const q = _myeQuery.trim().toLowerCase();
+  return q ? _pubEntries.filter(r => (r.answers || []).some(x => String(x || '').toLowerCase().includes(q))) : _pubEntries;
+}
+function myeSearch(q) {
+  _myeQuery = q; _myeShown = MYE_STEP;
+  const list = document.getElementById('mye-list');
+  if (!list) return;
+  const f = myeFiltered();
+  list.innerHTML = f.length ? f.slice(0, _myeShown).map(r => buildPubEntryCardHTML(r)).join('')
+                            : '<div style="text-align:center;color:#9ca3af;font-size:.85em;padding:24px 0">No matching entries</div>';
+}
+function renderMyEntries() {
+  _pubOwnCount = _pubEntries.length;
+  pubUpdateTabs();
+  const box = document.getElementById('pub-my-entries');
+  if (!box) return;
+  const n = _pubEntries.length;
+  if (!n) { box.innerHTML = ''; return; }
+  const f = myeFiltered();
+  const shown = f.slice(0, _myeShown);
+  box.innerHTML = `
+    <div class="mye-head">
+      <div class="mye-title">Your entries <span class="mye-count">(${n})</span></div>
+      <button type="button" class="mye-sync" id="mye-sync-btn" onclick="myeManualSync()">↻ Sync</button>
+    </div>
+    ${n > 10 ? `<input class="form-input" id="mye-search" placeholder="Search your entries…" value="${_myeQuery.replace(/"/g, '&quot;')}" oninput="myeSearch(this.value)" style="margin-bottom:12px">` : ''}
+    <div class="pub-entries-list" id="mye-list">${shown.map(r => buildPubEntryCardHTML(r)).join('')}</div>
+    ${f.length > shown.length ? `<div style="text-align:center;margin-top:12px"><button type="button" class="mye-more" onclick="myeShowMore()">Show more (${shown.length} of ${f.length})</button></div>` : ''}`;
+}
+
 function renderFormUI(slug, formDef) {
   const fields  = formDef.def && formDef.def.fields ? formDef.def.fields : [];
   const accent  = (formDef.def && formDef.def.accentColor) || '#2563eb';
@@ -3602,28 +3743,36 @@ function renderFormUI(slug, formDef) {
         ${desc ? `<div class="form-desc">${desc}</div>` : ''}
       </div>
 
+      <div class="pub-mgr-row">
+        <button type="button" class="pub-mgr-btn" id="pub-mgr-btn" onclick="openManagerSignIn()">${MGR_IN_LABEL}</button>
+      </div>
+
       ${locked ? `<div class="form-locked-notice" style="display:flex;align-items:center;gap:10px">
         <span style="display:flex;align-items:center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;flex-shrink:0" ><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
-        <span>This form is currently closed for new submissions. You can view existing entries below.</span>
+        <span>This form is currently closed for new submissions.</span>
       </div>` : ''}
 
       <!-- Tab bar -->
-      <div class="pub-tabs" id="pub-tab-bar">
-        <button class="pub-tab-btn ${locked ? '' : 'active'}" id="pub-tab-form" onclick="pubSwitchTab('form')" ${locked ? 'style="opacity:.4;cursor:not-allowed"' : ''}>
-          <span style="display:inline-flex;align-items:center;gap:5px;justify-content:center"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;flex-shrink:0" ><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg> Submit</span>
+      <div class="pub-tabs" id="pub-tab-bar" style="display:none">
+        <button class="pub-tab-btn active" id="pub-tab-form" onclick="pubSwitchTab('form')">
+          <span style="display:inline-flex;align-items:center;gap:5px;justify-content:center"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;flex-shrink:0" ><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg> New entry</span>
         </button>
-        <button class="pub-tab-btn ${locked ? 'active' : ''}" id="pub-tab-entries" onclick="pubSwitchTab('entries')">
+        <button class="pub-tab-btn" id="pub-tab-mine" onclick="pubSwitchTab('mine')" style="display:none">
+          <span style="display:inline-flex;align-items:center;gap:5px;justify-content:center"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;flex-shrink:0"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg> Your entries</span> <span id="pub-mine-count" style="opacity:.6;font-size:.84em">(0)</span>
+        </button>
+        <button class="pub-tab-btn" id="pub-tab-entries" onclick="pubSwitchTab('entries')" style="display:none">
           <span style="display:inline-flex;align-items:center;gap:5px;justify-content:center"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;flex-shrink:0" ><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/></svg> Entries</span> <span id="pub-entries-count" style="opacity:.6;font-size:.84em">(…)</span>
         </button>
-        <button class="pub-tab-btn" id="pub-tab-dups" onclick="pubSwitchTab('dups')">
+        <button class="pub-tab-btn" id="pub-tab-dups" onclick="pubSwitchTab('dups')" style="display:none">
           <span style="display:inline-flex;align-items:center;gap:5px;justify-content:center"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;flex-shrink:0" ><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg> Dups</span><span id="pub-dups-count" style="opacity:.6;font-size:.84em;margin-left:2px"></span>
         </button>
       </div>
 
       <!-- Form panel -->
-      <div id="pub-panel-form" style="width:100%;max-width:600px" ${locked ? 'style="display:none"' : ''}>
+      <div id="pub-panel-form" style="width:100%;max-width:600px">
         ${!locked ? `
         <div class="form-card" id="pub-form">
+          <div class="pf-tip" id="pf-tip">Many entries to add? Tap the pin next to a field to keep its value for the next entry.</div>
           ${fields.map((f, i) => renderPublicField(f, i)).join('')}
           <div style="margin-top:24px">
             <button class="form-submit-btn" onclick="submitPublicForm('${slug}')">
@@ -3631,7 +3780,12 @@ function renderFormUI(slug, formDef) {
             </button>
           </div>
         </div>
-        ` : `<div style="text-align:center;padding:40px;color:#9ca3af;font-size:.9em">Locked Submissions are closed for this form.</div>`}
+        ` : ''}
+      </div>
+
+      <!-- Your entries panel (normal users) -->
+      <div id="pub-panel-mine" class="pub-entries-wrap" style="display:none">
+        <div id="pub-my-entries" class="mye-wrap" style="margin-top:0"></div>
       </div>
 
       <!-- Entries panel -->
@@ -3659,46 +3813,12 @@ function renderFormUI(slug, formDef) {
   // Apply saved pub theme
   applyPubTheme();
 
-  // If locked, auto-show entries tab
-  if (locked && locked !== 'false') {
-    const fp = document.getElementById('pub-panel-form');
-    const ep = document.getElementById('pub-panel-entries');
-    const tb = document.getElementById('pub-tab-form');
-    const te = document.getElementById('pub-tab-entries');
-    if (fp) fp.style.display = 'none';
-    if (ep) ep.style.display = '';
-    if (tb) tb.classList.remove('active');
-    if (te) te.classList.add('active');
-  }
-
-  // On form open: fetch stats + dup count in parallel.
-  // getFieldCounts is NOT fetched here anymore — normal users no longer
-  // see choice-field filter pills at all, so that data is now only
-  // fetched once a manager actually signs in (see loadManagerFieldCounts).
-  // Full entries load happens lazily when user clicks Entries tab
-  (async () => {
-    try {
-      const [statsRes, dupRes] = await Promise.all([
-        api({ action: 'getFormStats', slug }),
-        api({ action: 'getDupCount', slug }).catch(() => null)
-      ]);
-      if (statsRes.success) {
-        _pubTotal = statsRes.total || 0;
-        updateCountBadges();
-      }
-      if (dupRes && dupRes.success) {
-        const dupCnt = document.getElementById('pub-dups-count');
-        if (dupCnt) dupCnt.textContent = '(' + (dupRes.groupCount || 0) + ')';
-      }
-    } catch(e) {}
-  })();
-  startCountPolling(slug);
-
-  // If locked: auto-load entries since Entries tab is shown immediately
-  if (locked && locked !== 'false') {
-    _pubEntriesLoaded = false;
-    pubSwitchTab('entries');
-  }
+  // Normal visitors cost ONE request (getForm, already done). Nothing else is fetched here:
+  //  • their own entries come from this device's saved copy,
+  //  • counts / entries / duplicates exist only after Manager sign-in.
+  pubInjectPins();
+  initMyEntries(slug);
+  tryRestoreManagerSession(slug);
 }
 
 // ── Device-local row tracking — fallback for when server isOwn is unavailable ──
@@ -3717,52 +3837,10 @@ function saveDeviceOwnedRow(slug, row) {
   } catch(e) {}
 }
 
-// ── Adaptive polling: 45s while active, pauses when tab hidden,
-//    backs off to 3min after 2min of no user interaction ──
-const POLL_ACTIVE_MS = 45000;
-const POLL_IDLE_MS   = 180000;
-const IDLE_AFTER_MS  = 120000;
+// Live count polling was removed to save Cloudflare quota (it cost one request per open tab every 45s).
+function startCountPolling() {}
+function stopCountPolling() {}
 
-let _pubCountPollTimer = null;
-let _lastInteractionAt = Date.now();
-
-['mousemove', 'keydown', 'touchstart', 'click', 'scroll'].forEach(evt =>
-  document.addEventListener(evt, () => { _lastInteractionAt = Date.now(); }, { passive: true })
-);
-
-function startCountPolling(slug) {
-  stopCountPolling();
-  const tick = async () => {
-    try {
-      const res = await api({ action: 'getFormStats', slug });
-      if (res.success && res.total !== _pubTotal) {
-        const diff = res.total - _pubTotal;
-        _pubTotal = res.total;
-        updateCountBadges();
-        if (diff > 0) {
-          const note = document.getElementById('pub-new-note');
-          if (note) { note.textContent = '+' + diff + ' new since you loaded'; note.style.display = 'inline'; }
-        }
-      }
-    } catch (e) {}
-    if (_pubCountPollTimer === null) return; // stopped mid-flight
-    const idle = Date.now() - _lastInteractionAt > IDLE_AFTER_MS;
-    _pubCountPollTimer = setTimeout(tick, idle ? POLL_IDLE_MS : POLL_ACTIVE_MS);
-  };
-  _pubCountPollTimer = setTimeout(tick, POLL_ACTIVE_MS);
-}
-function stopCountPolling() {
-  if (_pubCountPollTimer) { clearTimeout(_pubCountPollTimer); _pubCountPollTimer = null; }
-}
-
-// Pause polling when tab is hidden, resume when visible again
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) {
-    stopCountPolling();
-  } else {
-    if (_pubCountPollTimer === null && _pubSlug) { _lastInteractionAt = Date.now(); startCountPolling(_pubSlug); }
-  }
-});
 function updateCountBadges() {
   const cnt = document.getElementById('pub-entries-count');
   if (cnt) cnt.textContent = '(' + _pubTotal + ')';
@@ -3867,7 +3945,7 @@ async function loadPubDups() {
       </div>
     </div>`;
 
-    _pubDupInfo = await fetchPublicDuplicates();
+    _pubDupInfo = _pubManagerMode ? pubComputeDups(_pubFields, _pubMgrEntries) : await fetchPublicDuplicates();
     _pubDupsLoaded = true;
     const dupCnt = document.getElementById('pub-dups-count');
     if (dupCnt) dupCnt.textContent = '(' + (_pubDupInfo.groups.length || 0) + ')';
@@ -3892,29 +3970,97 @@ function showPubEntriesSkeleton(panel) {
   </div>`;
 }
 
-function pubSwitchTab(tab) {
-  if (tab === 'form' && _pubLocked) { toast('Submissions are closed for this form.', 'error'); return; }
-  document.getElementById('pub-tab-form').classList.toggle('active', tab === 'form');
-  document.getElementById('pub-tab-entries').classList.toggle('active', tab === 'entries');
-  document.getElementById('pub-tab-dups').classList.toggle('active', tab === 'dups');
-  document.getElementById('pub-panel-form').style.display    = tab === 'form'    ? '' : 'none';
-  document.getElementById('pub-panel-entries').style.display = tab === 'entries' ? '' : 'none';
-  document.getElementById('pub-panel-dups').style.display    = tab === 'dups'    ? '' : 'none';
+// ── Manager data ─────────────────────────────────────────
+// ALL entries are downloaded once at sign-in (1000 per request). After that, search, filters,
+// field counts and duplicates are worked out on the phone — no more requests to Cloudflare.
+const MGR_PAGE = 50;
+let _pubMgrShown = MGR_PAGE;
+async function fetchAllMgrEntries(pwd) {
+  const all = [];
+  let offset = 0, total = null;
+  for (let page = 0; page < 25; page++) {
+    const res = await api({ action: 'getManagerSubmissions', slug: _pubSlug, managerPassword: pwd, offset, limit: 1000, deviceId: getDeviceId() });
+    if (!res.success || !res.isManagerMode) return { ok: false, res };
+    const recs = res.records || [];
+    all.push(...recs);
+    offset += recs.length;
+    if (typeof res.total === 'number') total = res.total;
+    if (!res.hasMore || !recs.length) break;
+  }
+  return { ok: true, records: all, total };
+}
+function mgrSetData(r) {
+  _pubMgrEntries = r.records;
+  _pubMgrOffset  = _pubMgrEntries.length;
+  _pubMgrHasMore = false;
+  _pubMgrShown   = MGR_PAGE;
+  pubRefreshMgrDerived();
+}
+// Recalculate everything that depends on the manager's entry list (all local, instant)
+function pubRefreshMgrDerived() {
+  _pubTotal = _pubMgrEntries.length;
+  // field counts for the filter pills
+  const counts = {};
+  (_pubFields || []).forEach((f, i) => {
+    const t = (f.type || '').toUpperCase();
+    if (!(t.includes('LIST') || t.includes('MULTIPLE_CHOICE') || t.includes('CHECKBOX'))) return;
+    const c = {};
+    _pubMgrEntries.forEach(r => {
+      const v = String((r.answers || [])[i] || '').trim();
+      if (!v) return;
+      (v.includes(',') ? v.split(',').map(x => x.trim()).filter(Boolean) : [v]).forEach(x => { c[x] = (c[x] || 0) + 1; });
+    });
+    counts[f.id] = c;
+  });
+  _pubFieldCounts = counts;
+  // duplicates
+  _pubDupInfo = pubComputeDups(_pubFields, _pubMgrEntries);
+  _pubDupsLoaded = true;
+  const d = document.getElementById('pub-dups-count');
+  if (d) d.textContent = '(' + (_pubDupInfo.groups.length || 0) + ')';
+  updateCountBadges();
+}
+function pubMgrShowMore() { _pubMgrShown += MGR_PAGE; renderPubEntriesPanel(); }
+// Re-read ONE entry after the manager edits it (1 row instead of the whole list)
+async function mgrRefreshRow(row) {
+  const pwd = sessionStorage.getItem('fbp_mgr_' + _pubSlug) || '';
+  try {
+    const res = await api({ action: 'getRecordsByRows', slug: _pubSlug, managerPassword: pwd, rows: [row], deviceId: getDeviceId() });
+    if (res.success && res.records && res.records[0]) {
+      const i = _pubMgrEntries.findIndex(r => r.row === row);
+      if (i >= 0) _pubMgrEntries[i] = { ...res.records[0], isManagerEntry: true };
+    }
+  } catch (e) {}
+  pubRefreshMgrDerived();
+  renderPubEntriesPanel();
+  if (document.getElementById('pub-panel-dups')?.style.display !== 'none') renderPubDupsPanel();
+}
 
-  if (tab === 'entries') {
-    if (!_pubEntriesLoaded) {
-      loadPubEntries(); // first time only — shows skeleton then renders
-    } else {
-      renderPubEntriesPanel();
-    }
-  }
+function pubSwitchTab(tab) {
+  ['form', 'mine', 'entries', 'dups'].forEach(t => {
+    document.getElementById('pub-tab-' + t)?.classList.toggle('active', tab === t);
+    const pnl = document.getElementById('pub-panel-' + t);
+    if (pnl) pnl.style.display = tab === t ? '' : 'none';
+  });
+  if (tab === 'mine') renderMyEntries();
+  if (tab === 'entries' && _pubManagerMode) renderPubEntriesPanel();   // manager data is already loaded at sign-in
   if (tab === 'dups') {
-    if (!_pubDupsLoaded) {
-      loadPubDups(); // first time only — shows skeleton then renders
-    } else {
-      renderPubDupsPanel();
-    }
+    if (!_pubDupsLoaded) loadPubDups(); else renderPubDupsPanel();
   }
+}
+
+// Which tabs exist: normal user → New entry (+ Your entries once they have one); manager → New entry / Entries / Dups
+function pubUpdateTabs() {
+  const mgr = !!_pubManagerMode, n = _pubEntries.length;
+  const show = (id, on) => { const e = document.getElementById(id); if (e) e.style.display = on ? '' : 'none'; };
+  show('pub-tab-mine', !mgr && n > 0);
+  show('pub-tab-entries', mgr);
+  show('pub-tab-dups', mgr);
+  show('pub-tab-bar', mgr || n > 0);
+  const c = document.getElementById('pub-mine-count');
+  if (c) c.textContent = '(' + n + ')';
+  const cur = ['form', 'mine', 'entries', 'dups'].find(t => document.getElementById('pub-panel-' + t)?.style.display !== 'none');
+  if ((cur === 'mine' && (mgr || n === 0)) || ((cur === 'entries' || cur === 'dups') && !mgr)) pubSwitchTab('form');
 }
 
 function renderPubEntriesPanel() {
@@ -4191,25 +4337,26 @@ function renderPubEntriesPanel() {
   } else if (!entries.length) {
     cardsHtml = `<div class="pub-empty-state"><div class="pub-empty-icon"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.45"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div><div>${hasFilter ? 'No entries match this filter' : ownCount===0 ? 'Submit the form to see your entries here' : 'No entries yet'}</div>${hasFilter ? `<button class="pub-empty-btn" onclick="pubClearFilters()">Clear filter</button>` : ''}</div>`;
   } else {
-    cardsHtml = `<div class="pub-entries-list" id="pub-entries-grid">${entries.map(r => buildPubEntryCardHTML(r)).join('')}</div>`;
+    cardsHtml = `<div class="pub-entries-list" id="pub-entries-grid">${(_pubManagerMode ? entries.slice(0, _pubMgrShown) : entries).map(r => buildPubEntryCardHTML(r)).join('')}</div>`;
   }
 
   const footer = `<div style="text-align:center;font-size:.75em;color:#9ca3af;margin-top:14px;padding-bottom:6px">
     ${hasFilter
       ? `${filteredTotal} filtered entr${filteredTotal===1?'y':'ies'} (${filteredOwn} yours)`
       : searchQ ? entries.filter(r=>r.isOwn).length + ' matching'
-      : (_pubManagerMode || isPublicMode) ? entries.length + ' of ' + total + ' entries loaded'
+      : _pubManagerMode ? Math.min(_pubMgrShown, entries.length) + ' of ' + entries.length + ' entries shown'
+      : isPublicMode ? entries.length + ' of ' + total + ' entries loaded'
       : entries.length + ' of your ' + ownCount + ' entr' + (ownCount===1?'y':'ies') + ' loaded (' + total + ' total on this form)'
     }
   </div>`;
 
-  const loadMoreHtml = (!searchQ.trim() && (_pubManagerMode ? _pubMgrHasMore : _pubHasMore)) ? `
+  const loadMoreHtml = (_pubManagerMode ? (!searchQ.trim() && entries.length > _pubMgrShown) : (!searchQ.trim() && _pubHasMore)) ? `
     <div style="text-align:center;margin-top:14px">
-      <button id="pub-load-more-btn" onclick="${_pubManagerMode ? 'loadMoreMgrEntries()' : 'loadMorePubEntries()'}"
+      <button id="pub-load-more-btn" onclick="${_pubManagerMode ? 'pubMgrShowMore()' : 'loadMorePubEntries()'}"
         style="padding:9px 20px;border-radius:100px;font-size:.82em;font-weight:600;border:1px solid #e5e7eb;background:#fff;color:#374151;cursor:pointer">
-        ${hasFilter
-          ? `Load 50 More to check for additional matches (${_pubManagerMode ? _pubMgrEntries.length : _pubEntries.length} of ${total} loaded)`
-          : `Load 50 More (${_pubManagerMode ? _pubMgrEntries.length : _pubEntries.length} of ${total})`}
+        ${_pubManagerMode
+          ? `Show 50 more (${Math.min(_pubMgrShown, entries.length)} of ${entries.length})`
+          : `Load 50 More (${_pubEntries.length} of ${total})`}
       </button>
     </div>` : '';
 
@@ -4226,6 +4373,7 @@ panel.querySelectorAll('.pub-sort-btn').forEach(b => {
 
 // ── Filter pill toggle ────────────────────────────
 function pubToggleFilterPill(fieldIdx, value, el) {
+  _pubMgrShown = MGR_PAGE;
   if (!_pubDropFilters[fieldIdx]) _pubDropFilters[fieldIdx] = new Set();
   const s = _pubDropFilters[fieldIdx];
   if (s.has(value)) { s.delete(value); el.classList.remove('active'); }
@@ -4248,6 +4396,7 @@ function pubToggleFilterGroup(idx) {
 }
 
 function pubClearFilters() {
+  _pubMgrShown = MGR_PAGE;
   _pubDropFilters    = {};
   _pubDateFilter     = { type: null, from: null, to: null };
   _pubFilterExpanded = {};   // collapse all filter groups
@@ -4255,6 +4404,7 @@ function pubClearFilters() {
 }
 
 function pubSetDateFilter(type, el) {
+  _pubMgrShown = MGR_PAGE;
   if (_pubDateFilter.type === type) {
     // Toggle off
     _pubDateFilter = { type: null, from: null, to: null };
@@ -4278,6 +4428,7 @@ function pubDateRangeChanged() {
 }
 
 function pubApplyDateRange() {
+  _pubMgrShown = MGR_PAGE;
   const fromEl = document.getElementById('pub-date-from');
   const toEl   = document.getElementById('pub-date-to');
   _pubDateFilter.type = 'range';
@@ -4294,6 +4445,7 @@ let _pubFieldCounts    = {};   // { fieldId: { choice: count } } — server-side
 let _pubDateFilter     = { type: null, from: null, to: null }; // date filter state
 
 function pubEntSort(by) {
+  _pubMgrShown = MGR_PAGE;
   _pubEntSortCurrent = by;
   const arr = _pubManagerMode ? _pubMgrEntries : _pubEntries;
   arr.sort((a, b) =>
@@ -4305,12 +4457,14 @@ function pubEntSort(by) {
 }
 
 function pubToggleFilterMine() {
+  _pubMgrShown = MGR_PAGE;
   _pubFilterMine = !_pubFilterMine;
   renderPubEntriesPanel();
 }
 
 let _pubSearchServerTimer = null;
 function pubEntSearch(q) {
+  _pubMgrShown = MGR_PAGE;
   clearTimeout(pubEntSearch._t);
   clearTimeout(_pubSearchServerTimer);
 
@@ -4323,7 +4477,7 @@ function pubEntSearch(q) {
       ? base.filter(r => (_pubManagerMode || isPublicMode || r.isOwn) && r.answers.some(a => (a||'').toLowerCase().includes(q.toLowerCase())))
       : ((_pubManagerMode || isPublicMode) ? base : (_pubFilterMine ? base.filter(r => r.isOwn) : base));
     if (grid) {
-      grid.innerHTML = entries.map(r => buildPubEntryCardHTML(r)).join('');
+      grid.innerHTML = (_pubManagerMode ? entries.slice(0, q.trim() ? 200 : _pubMgrShown) : entries).map(r => buildPubEntryCardHTML(r)).join('');
     } else {
       renderPubEntriesPanel();
       return;
@@ -4410,8 +4564,13 @@ function openManagerSignIn() {
       _pubMgrEntries  = [];
       _pubMgrOffset   = 0;
       _pubMgrHasMore  = false;
+      _pubDupsLoaded  = false;
+      _pubDupInfo     = { groups: [], totalDups: 0 };
+      _pubFilterMine  = false;
+      _pubDropFilters = {};
+      _pubDateFilter  = { type: null, from: null, to: null };
       sessionStorage.removeItem('fbp_mgr_' + _pubSlug);
-      renderPubEntriesPanel();
+      pubApplyManagerUI(false);
     }
     return;
   }
@@ -4482,14 +4641,9 @@ function openManagerSignIn() {
 
 // Fetch choice-field counts for the filter pills — manager-only, called
 // right after manager mode activates (sign-in or restored session).
-async function loadManagerFieldCounts() {
-  try {
-    const fcRes = await api({ action: 'getFieldCounts', slug: _pubSlug });
-    if (fcRes && fcRes.success && fcRes.counts) {
-      _pubFieldCounts = fcRes.counts;
-      renderPubEntriesPanel();
-    }
-  } catch(e) {}
+function loadManagerFieldCounts() {   // counts are now worked out locally (no request)
+  pubRefreshMgrDerived();
+  renderPubEntriesPanel();
 }
 
 async function submitManagerPassword() {
@@ -4506,25 +4660,18 @@ async function submitManagerPassword() {
   if (btn) { btn.disabled = true; btn.innerHTML = '<span style="display:inline-flex;align-items:center;gap:6px"><svg style="animation:spin 1s linear infinite" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg> Checking…</span>'; }
 
   try {
-    // Verify by attempting to fetch first page — server checks password
-    const res = await api({ action: 'getManagerSubmissions', slug: _pubSlug, managerPassword: pwd, offset: 0, limit: 50, deviceId: getDeviceId() });
+    // The password is verified by the first download of all entries
+    const all = await fetchAllMgrEntries(pwd);
+    const res = all.ok ? { success: true } : all.res;
 
-    if (res.success && res.isManagerMode) {
+    if (all.ok) {
       // Password correct — store in sessionStorage and activate manager mode
       sessionStorage.setItem('fbp_mgr_' + _pubSlug, pwd);
       _pubManagerMode  = true;
-      _pubMgrEntries   = res.records || [];
-      _pubMgrOffset    = _pubMgrEntries.length;
-      _pubMgrHasMore   = !!res.hasMore;
-      if (typeof res.total === 'number') _pubTotal = res.total;
+      mgrSetData(all);
       document.getElementById('mgr-signin-overlay')?.remove();
       clearInterval(_mgrPwdLockTimer); _mgrPwdLockTimer = null;
-      renderPubEntriesPanel();
-      loadManagerFieldCounts();
-      // Any duplicate data fetched before signing in would be blurred —
-      // invalidate it so the Dups tab re-fetches with full manager access
-      _pubDupsLoaded = false;
-      if (document.getElementById('pub-panel-dups')?.style.display !== 'none') loadPubDups();
+      pubApplyManagerUI(true);
       toast('Manager view unlocked', 'success');
 
     } else if (res.error === 'WRONG_PASSWORD') {
@@ -4604,16 +4751,12 @@ async function loadMoreMgrEntries() {
 function tryRestoreManagerSession(slug) {
   const pwd = sessionStorage.getItem('fbp_mgr_' + slug);
   if (!pwd) return;
-  api({ action: 'getManagerSubmissions', slug, managerPassword: pwd, offset: 0, limit: 50, deviceId: getDeviceId() })
-    .then(res => {
-      if (res.success && res.isManagerMode) {
+  fetchAllMgrEntries(pwd)
+    .then(all => {
+      if (all.ok) {
         _pubManagerMode = true;
-        _pubMgrEntries  = res.records || [];
-        _pubMgrOffset   = _pubMgrEntries.length;
-        _pubMgrHasMore  = !!res.hasMore;
-        if (typeof res.total === 'number') _pubTotal = res.total;
-        renderPubEntriesPanel();
-        loadManagerFieldCounts();
+        mgrSetData(all);
+        pubApplyManagerUI(true, true);   // page was reloaded: stay on the form, tabs appear
       } else {
         // Password invalidated or changed — clear session
         sessionStorage.removeItem('fbp_mgr_' + slug);
@@ -4627,7 +4770,7 @@ async function refreshPubEntries() {
   const btn = document.querySelector('[onclick="refreshPubEntries()"]');
   if (btn) { btn.style.opacity = '0.5'; btn.style.cursor = 'not-allowed'; }
 
-  await (_pubManagerMode ? refreshMgrEntries() : loadPubEntries());
+  await (_pubManagerMode ? refreshMgrEntries() : syncMyEntries());
   toast('Entries refreshed', 'success');
 
   // Start 60s cooldown with live countdown on the button face
@@ -5158,9 +5301,8 @@ for (let i = 0; i < _pubFields.length; i++) {
       // from) — loadPubEntries() only refreshes _pubEntries, which is what
       // silently left manager edits invisible on screen even though the
       // save succeeded in the backend.
-      if (_pubManagerMode) await refreshMgrEntries();
-      else await loadPubEntries();
-      if (_pubManagerMode) { _pubDupsLoaded = false; loadPubDups(); }
+      if (_pubManagerMode) await mgrRefreshRow(row);
+      else await syncMyEntries();
     } else {
       if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Save Changes'; }
       const errEl = document.getElementById('pef-err');
@@ -5214,13 +5356,11 @@ async function refreshMgrEntries() {
   const pwd = sessionStorage.getItem('fbp_mgr_' + _pubSlug) || '';
   if (!pwd) return;
   try {
-    const res = await api({ action: 'getManagerSubmissions', slug: _pubSlug, managerPassword: pwd, offset: 0, limit: 50, deviceId: getDeviceId() });
-    if (res.success && res.isManagerMode) {
-      _pubMgrEntries = res.records || [];
-      _pubMgrOffset  = _pubMgrEntries.length;
-      _pubMgrHasMore = !!res.hasMore;
-      if (typeof res.total === 'number') _pubTotal = res.total;
+    const all = await fetchAllMgrEntries(pwd);
+    if (all.ok) {
+      mgrSetData(all);
       renderPubEntriesPanel();
+      if (document.getElementById('pub-panel-dups')?.style.display !== 'none') renderPubDupsPanel();
     }
   } catch(e) {}
 }
@@ -5248,10 +5388,17 @@ async function pubConfirmDelete(row) {
       } catch(e) {}
       updateCountBadges();
       toast('Entry deleted', 'success');
-      // Reload from server — row numbers shift after a delete so local state is stale
-      if (_pubManagerMode) await refreshMgrEntries();
-      else await loadPubEntries();
-      if (_pubManagerMode) { _pubDupsLoaded = false; loadPubDups(); }
+      // Row ids never change, so just drop the entry from the lists already on screen (no extra request)
+      _pubEntries = _pubEntries.filter(r => r.row !== row);
+      myeSave();
+      renderMyEntries();
+      if (_pubManagerMode) {
+        _pubMgrEntries = _pubMgrEntries.filter(r => r.row !== row);
+        _pubMgrOffset  = Math.max(0, _pubMgrOffset - 1);
+        pubRefreshMgrDerived();
+        renderPubEntriesPanel();
+        if (document.getElementById('pub-panel-dups')?.style.display !== 'none') renderPubDupsPanel();
+      }
     } else {
       if (delBtn) { delBtn.disabled = false; delBtn.textContent = 'Delete'; }
       const errEl = document.getElementById('pdel-err');
@@ -6025,7 +6172,7 @@ async function submitPublicForm(slug) {
 
   // ── Duplicate detection ───────────────────────────────
   let dupHandled = false;
-  if (_pubEntries && _pubEntries.length > 0) {
+  {
     const dupMatches = await pubFindDuplicateMatches(fields);
     if (dupMatches.length > 0) {
       // Pause spinner to show warning
@@ -6035,7 +6182,7 @@ async function submitPublicForm(slug) {
       const action = await showPubDupModal(dupMatches, fields);
       if (action === 'cancel') return;   // back to the form, nothing submitted (button already re-enabled)
       if (action === 'edit') {
-        pubSwitchTab('entries');
+        if (_pubManagerMode) pubSwitchTab('entries');
         setTimeout(() => pubEditEntry(dupMatches[0].row), 300);
         return;
       }
@@ -6050,18 +6197,7 @@ async function submitPublicForm(slug) {
   else { showProgress('Verifying form…', 'Checking form is still open'); updateProgress(25, 'Checking form is still open'); }
   startProgressTicker(dupHandled ? 5 : 25, 30);
 
-  // Check lock status (quick re-verify)
-  try {
-    const check = await api({ action: 'getForm', slug });
-    if (!check || !check.success) { hideProgress(); stopProgressTicker(); toast('Form unavailable', 'error'); if (submitBtn) { submitBtn.disabled = false; submitBtn.innerHTML = 'Submit'; } return; }
-    if (check.locked) { hideProgress(); stopProgressTicker(); toast('This form is closed', 'error'); if (submitBtn) { submitBtn.disabled = false; submitBtn.innerHTML = 'Submit'; } return; }
-  } catch(e) {
-    hideProgress(); stopProgressTicker();
-    toast('Connection error', 'error');
-    if (submitBtn) { submitBtn.disabled = false; submitBtn.innerHTML = 'Submit'; }
-    return;
-  }
-
+  // (No separate "is the form still open?" request: the server refuses a submit on a closed form anyway.)
   stopProgressTicker();
   updateProgress(30, 'Preparing upload…');
   showProgress('Uploading photo…', 'Preparing upload…');
@@ -6120,14 +6256,27 @@ async function submitPublicForm(slug) {
       if (res.row) saveDeviceOwnedRow(slug, res.row);
       // Update local counters immediately
       if (res.total) _pubTotal = res.total; else _pubTotal++;
-      _pubOwnCount++;
+      // Keep the new entry on this device (and in the manager list if signed in) — no re-download
+      const newRec = {
+        row: res.row, timestamp: Date.now(), isOwn: true,
+        answers: fields.map(f => (values[f.id] !== undefined && values[f.id] !== null) ? String(values[f.id]) : '')
+      };
+      _pubEntries.unshift(newRec);
+      myeSave();
+      renderMyEntries();
+      if (_pubManagerMode) {
+        if (!_pubMgrEntries.some(x => x.row === newRec.row)) { _pubMgrEntries.unshift({ ...newRec, isManagerEntry: true }); _pubMgrOffset++; }
+        pubRefreshMgrDerived();
+      }
       updateCountBadges();
       toast('Submitted successfully!', 'success');
       try { sessionStorage.removeItem('pf_draft_' + slug); } catch (e) {}
       // Reset form fields in place — no page navigation
+      const _pins = pubPinned();
       fields.forEach((f, i) => {
         const el = document.getElementById('pf-' + i);
         if (!el) return;
+        if (_pins.has(f.id)) return;   // pinned → keep the value for the next entry
         const ft = (f.type || '').toUpperCase();
         if (ft.includes('LIST') || ft.includes('MULTIPLE_CHOICE')) {
           // Custom dropdown reset — clear hidden input, label, and selected state
@@ -6156,7 +6305,7 @@ async function submitPublicForm(slug) {
         }
       });
       if (submitBtn) { submitBtn.disabled = false; submitBtn.innerHTML = 'Submit'; }
-      loadPubEntries(); // refresh entries count silently
+      pubAfterSubmitFocus(fields);
     } else {
       toast(res.error || 'Submission failed', 'error');
       if (submitBtn) { submitBtn.disabled = false; submitBtn.innerHTML = 'Submit'; }
@@ -6294,7 +6443,7 @@ function renderPubDupsPanel() {
   panel.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-wrap:wrap;gap:8px">
       <div style="font-size:.9em;font-weight:700;color:#374151">${dupInfo.groups.length} duplicate group${dupInfo.groups.length>1?'s':''} · ${dupInfo.totalDups} entries</div>
-      <button onclick="loadPubEntries()" style="padding:7px 14px;border-radius:8px;font-size:.78em;font-weight:600;border:1px solid #e5e7eb;background:#fff;color:#6b7280;cursor:pointer;font-family:Plus Jakarta Sans,sans-serif">Refresh</button>
+      <button onclick="_pubDupsLoaded=false;loadPubDups()" style="padding:7px 14px;border-radius:8px;font-size:.78em;font-weight:600;border:1px solid #e5e7eb;background:#fff;color:#6b7280;cursor:pointer;font-family:Plus Jakarta Sans,sans-serif">Refresh</button>
     </div>
     ${groupsHtml}`;
 }
